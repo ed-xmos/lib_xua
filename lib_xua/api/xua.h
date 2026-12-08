@@ -29,15 +29,13 @@
     #include "xua_audiohub.h"
     #include "xua_endpoint0.h"
     #include "xua_buffer.h"
-    #include "xua_mixer.h"
+    #include "xua_mixer.h"   /* Mixer control IDs - still used by Endpoint 0 */
 #endif
 
-#ifdef __XC__
-    #include "xua_clocking.h"
-    #include "xua_midi.h"
-    #if XUA_NUM_PDM_MICS > 0
-        #include "xua_pdm_mic.h"
-    #endif
+#ifndef __ASSEMBLER__
+    #include "xua_config.h"
+    #include "xua_audio_if.h"
+    #include "xua_stream_ctl.h"
 #endif
 
 #endif

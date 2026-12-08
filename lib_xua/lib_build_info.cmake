@@ -3,16 +3,13 @@ set(LIB_VERSION 5.5.0)
 set(LIB_INCLUDES api
                  src
                  src/core
-                 src/core/audiohub
-                 src/core/buffer/ep
+                 src/fifo
+                 src/stream
+                 src/clocking
+                 src/buffer
+                 src/legacy
                  src/core/endpoint0
                  src/dfu
-                 src/core/buffer/decouple
-                 src/core/clocking
-                 src/core/mixer
-                 src/core/pdm_mics
-                 src/core/ports
-                 src/core/support
                  src/core/user
                  src/core/user/audiostream
                  src/core/user/audiohw
@@ -37,14 +34,11 @@ set(LIB_OPTIONAL_HEADERS    xua_conf.h
                             xua_user_ep0_handler.h
                             )
 
-set(LIB_DEPENDENT_MODULES "lib_adat(2.0.1)"
-                          "lib_locks(2.4.0)"
+set(LIB_DEPENDENT_MODULES "lib_locks(2.4.0)"
                           "lib_logging(3.4.0)"
-                          "lib_spdif(7.0.0)"
                           "lib_sw_pll(2.4.1)"
                           "lib_xassert(4.3.2)"
-                          "lib_mic_array(7.0.0)"
-                          "lib_xud(4.0.1)"
+                                                    "lib_xud(4.0.1)"
                           "lib_dfu(2.1.0)")
 
 set(LIB_COMPILER_FLAGS -O3
@@ -70,7 +64,5 @@ endif()
 set(LIB_COMPILER_FLAGS_xua_endpoint0.c ${LIB_COMPILER_FLAGS} -Os -mno-dual-issue)
 set(LIB_COMPILER_FLAGS_xua_ep0_uacreqs.xc ${LIB_COMPILER_FLAGS} -Os -mno-dual-issue)
 set(LIB_COMPILER_FLAGS_dbcalc.xc ${LIB_COMPILER_FLAGS} -Os -mno-dual-issue)
-set(LIB_COMPILER_FLAGS_audioports.c ${LIB_COMPILER_FLAGS} -Os -mno-dual-issue)
-set(LIB_COMPILER_FLAGS_audioports.xc ${LIB_COMPILER_FLAGS} -Os -mno-dual-issue)
 
 XMOS_REGISTER_MODULE()

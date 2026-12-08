@@ -1,160 +1,103 @@
 // Copyright 2011-2026 XMOS LIMITED.
 // This Software is subject to the terms of the XMOS Public Licence: Version 1.
-#ifndef _XUA_BUFFER_H_
-#define _XUA_BUFFER_H_
-
-#if defined(__XC__) || defined(__DOXYGEN__)
-
-#include "xccompat.h"
-#include "xua_clocking.h" /* Required for pll_ref_if */
-#include "packet_sizes.h" /* Required for MAX_PACKETSIZE_IN_HS/OUT, MAX_PACKETSIZE_IN_FS/OUT */
-
-/** USB Audio Buffering Core(s).
+/**
+ * @file xua_buffer.h
+ * @brief USB audio streaming buffer.
  *
- *  This function buffers USB audio data between the XUD and the audio subsystem.
- *  Most of the chanend parameters to the function should be connected to
- *  XUD_Manager().  The uses two cores.
+ * xua_buffer_task() owns the USB audio streaming endpoints and the FIFOs
+ * between USB and the audio clock domain. It runs two hardware threads:
  *
- *  \param c_aud_out            Audio OUT endpoint channel connected to the XUD
- *  \param c_aud_in             Audio IN endpoint channel connected to the XUD
- *  \param c_aud_fb             Audio feedback endpoint channel connected to the XUD
- *  \param c_midi_from_host     MIDI OUT endpoint channel connected to the XUD
- *  \param c_midi_to_host       MIDI IN endpoint channel connected to the XUD
- *  \param c_midi               Channel connected to MIDI thread
- *  \param c_int                Audio clocking interrupt endpoint channel connected to the XUD
- *  \param c_clk_int            Optional chanend connected to the clockGen() thread if present
- *  \param c_sof                Start of frame channel connected to the XUD
- *  \param c_aud_ctl            Audio control channel connected to  Endpoint0()
- *  \param p_off_mclk           A port that is clocked of the MCLK input (not the MCLK input itself)
- *  \param c_hid                Channel connected to the HID handler thread
- *  \param c_aud                Channel connected to XUA_AudioHub() thread
- *  \param c_audio_rate_change  Channel to notify and synchronise on audio rate change
- *  \param i_pll_ref            Interface to task that toggles reference pin to CS2100
- *  \param c_swpll_update       Channel connected to software PLL task. Expects master clock counts based on USB frames.
+ *   USB endpoint thread             decouple thread
+ *   -------------------             ---------------
+ *   XUD audio OUT  ──packets──▶ [OUT FIFO] ──frames──▶ ┐
+ *   XUD audio IN   ◀─packets─── [IN  FIFO] ◀─frames─── ├─ xua_audio_exchange() client
+ *   XUD feedback, SOF, EP0 cmds  ──cmds──▶ forwards ──▶ ┘   (audio hub, or anything else)
+ *
+ * All memory is supplied by the caller (see XUA_BUFFER_MEM_DECLARE) so the
+ * implementation carries no compile-time size assumptions.
  */
+#ifndef XUA_BUFFER_H
+#define XUA_BUFFER_H
 
-void XUA_Buffer(
-#if (NUM_USB_CHAN_OUT > 0) || defined(__DOXYGEN__)
-            chanend c_aud_out,
-#endif
-#if (NUM_USB_CHAN_IN > 0) || defined(__DOXYGEN__)
-            chanend c_aud_in,
-#endif
-#if ((NUM_USB_CHAN_OUT > 0) && ((NUM_USB_CHAN_IN == 0) || defined(UAC_FORCE_FEEDBACK_EP))) || defined(__DOXYGEN__)
-            chanend c_aud_fb,
-#endif
-#if defined(MIDI) || defined(__DOXYGEN__)
-            chanend c_midi_from_host,
-            chanend c_midi_to_host,
-            chanend c_midi,
-#endif
-#if XUA_SPDIF_RX_EN || XUA_ADAT_RX_EN || defined(__DOXYGEN__)
-            NULLABLE_RESOURCE(chanend, c_int),
-            NULLABLE_RESOURCE(chanend, c_clk_int),
-#endif
-            chanend c_sof,
-            chanend c_aud_ctl,
-            NULLABLE_RESOURCE(in_port_t, p_off_mclk),
-#if (HID_CONTROLS) || defined(__DOXYGEN__)
-            chanend c_hid,
-#endif
-            chanend c_aud
-#if (XUA_SYNCMODE == XUA_SYNCMODE_SYNC) || defined(__DOXYGEN__)
-            , chanend c_audio_rate_change
-    #if (!XUA_USE_SW_PLL) || defined(__DOXYGEN__)
-            , CLIENT_INTERFACE(pll_ref_if, i_pll_ref)
-    #endif
-    #if (XUA_USE_SW_PLL) || defined(__DOXYGEN__)
-            , chanend c_swpll_update
-    #endif
-#endif
-        );
+#if !defined(__XC__)   /* C/C++ only */
 
+#include <stdint.h>
+#include <xccompat.h>
+#include "xua_config.h"
 
-void XUA_Buffer_Ep(
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-#if (NUM_USB_CHAN_OUT > 0)
-            chanend c_aud_out,
-#endif
-#if (NUM_USB_CHAN_IN > 0) || defined(__DOXYGEN__)
-            chanend c_aud_in,
-#endif
-#if ((NUM_USB_CHAN_OUT > 0) && ((NUM_USB_CHAN_IN == 0) || defined(UAC_FORCE_FEEDBACK_EP))) || defined(__DOXYGEN__)
-            chanend c_aud_fb,
-#endif
-#ifdef MIDI
-            chanend c_midi_from_host,
-            chanend c_midi_to_host,
-            chanend c_midi,
-#endif
-#if (XUA_SPDIF_RX_EN) || (XUA_ADAT_RX_EN)
-            chanend ?c_int,
-            chanend ?c_clk_int,
-#endif
-            chanend c_sof,
-            chanend c_aud_ctl,
-            in port ?p_off_mclk
-#if (HID_CONTROLS)
-            , chanend c_hid
-#endif
-#ifdef XUA_CHAN_BUFF_CTRL
-            , chanend c_buff_ctrl
-#endif
-#if (XUA_SYNCMODE == XUA_SYNCMODE_SYNC) || defined(__DOXYGEN__)
-            , chanend c_audio_rate_change
-    #if (!XUA_USE_SW_PLL) || defined(__DOXYGEN__)
-            , client interface pll_ref_if i_pll_ref
-    #endif
-    #if (XUA_USE_SW_PLL) || defined(__DOXYGEN__)
-            , chanend c_swpll_update
-    #endif
-#endif
-    );
+/** Packets of storage in each FIFO. */
+#define XUA_BUFFER_FIFO_PKTS    (5)
 
+/* Words for one FIFO holding XUA_BUFFER_FIFO_PKTS packets of max_bytes */
+#define XUA_BUFFER_FIFO_WORDS(max_bytes)  ((XUA_BUFFER_FIFO_PKTS + 2) * (1 + (((max_bytes) + 3) / 4)))
 
-/** Manage the data transfer between the USB audio buffer and the
- *  Audio I/O driver.
- *
- * \param c_audio_out Channel connected to the audio() or mixer() threads
+/** Memory used by xua_buffer_task(). Normally declared with XUA_BUFFER_MEM_DECLARE. */
+typedef struct
+{
+    uint32_t *out_fifo;         /**< OUT FIFO storage */
+    uint32_t  out_fifo_words;
+    uint32_t *in_fifo;          /**< IN FIFO storage */
+    uint32_t  in_fifo_words;
+    uint32_t *in_zeros;         /**< Zero packet sent while IN underflows (max_pkt_bytes_in) */
+    uint32_t *in_scratch;       /**< Scratch packet used when the IN FIFO is full (max_pkt_bytes_in) */
+    int32_t  *frame_out;        /**< One frame host -> device (chans_out) */
+    int32_t  *frame_in;         /**< One frame device -> host (chans_in) */
+    volatile uint32_t *vol_out; /**< Q3.29 multipliers per OUT channel (chans_out), written by EP0 */
+    volatile uint32_t *vol_in;  /**< Q3.29 multipliers per IN channel (chans_in), written by EP0 */
+} xua_buffer_mem_t;
+
+/**
+ * Declare statically allocated memory for xua_buffer_task().
+ * @param name       Name of the resulting xua_buffer_mem_t
+ * @param chans_out  Max OUT channels
+ * @param chans_in   Max IN channels
+ * @param pkt_out    Max OUT packet bytes
+ * @param pkt_in     Max IN packet bytes
  */
-void XUA_Buffer_Decouple(chanend c_audio_out
-#ifdef XUA_CHAN_BUFF_CTRL
-     , chanend c_buff_ctrl
+#define XUA_BUFFER_MEM_DECLARE(name, chans_out, chans_in, pkt_out, pkt_in)                  \
+    static uint32_t name##_out_fifo[XUA_BUFFER_FIFO_WORDS(pkt_out)];                        \
+    static uint32_t name##_in_fifo[XUA_BUFFER_FIFO_WORDS(pkt_in)];                          \
+    static uint32_t name##_in_zeros[((pkt_in) + 3) / 4];                                    \
+    static uint32_t name##_in_scratch[((pkt_in) + 3) / 4];                                  \
+    static int32_t  name##_frame_out[(chans_out) ? (chans_out) : 1];                        \
+    static int32_t  name##_frame_in[(chans_in) ? (chans_in) : 1];                           \
+    uint32_t name##_vol_out[(chans_out) + 1];                                               \
+    uint32_t name##_vol_in[(chans_in) + 1];                                                 \
+    xua_buffer_mem_t name = {                                                               \
+        name##_out_fifo, XUA_BUFFER_FIFO_WORDS(pkt_out),                                    \
+        name##_in_fifo, XUA_BUFFER_FIFO_WORDS(pkt_in),                                      \
+        name##_in_zeros, name##_in_scratch, name##_frame_out, name##_frame_in,              \
+        name##_vol_out, name##_vol_in }
+
+/** Endpoint/channel connections for xua_buffer_task(). Unused entries are 0. */
+typedef struct
+{
+    chanend c_ep_out;           /**< XUD audio OUT endpoint */
+    chanend c_ep_in;            /**< XUD audio IN endpoint */
+    chanend c_ep_fb;            /**< XUD feedback IN endpoint (async OUT only) */
+    chanend c_sof;              /**< XUD start-of-frame */
+    chanend c_ep0;              /**< Stream control from Endpoint 0 */
+    chanend c_audio;            /**< xua_audio_exchange() client (may be on another tile) */
+    unsigned p_mclk_count;      /**< Port clocked by MCLK, used to time SOFs (async mode) */
+} xua_buffer_conn_t;
+
+/**
+ * USB audio streaming buffer. Never returns. Uses two hardware threads, or
+ * one if cfg->usb.single_thread_buffer is set.
+ */
+void xua_buffer_task(const xua_config_t *cfg, xua_buffer_mem_t *mem, const xua_buffer_conn_t *conn);
+
+/** Current USB rate (samples per (micro)frame, 16.16). Thread-safe read. */
+uint32_t xua_buffer_get_speed(void);
+
+#ifdef __cplusplus
+}
 #endif
-);
-#endif
 
-/*** IN PACKET SIZES ***/
-/* Max packet sizes in bytes. Note the +4 is because we store packet lengths in the buffer */
-#define MAX_DEVICE_AUD_PACKET_SIZE_IN_HS  (MAX_PACKETSIZE_IN_HS + 4)
-#define MAX_DEVICE_AUD_PACKET_SIZE_IN_FS  (MAX_PACKETSIZE_IN_FS + 4)
+#endif /* !__XC__ */
 
-#define MAX_DEVICE_AUD_PACKET_SIZE_IN (XUA_MAX(MAX_DEVICE_AUD_PACKET_SIZE_IN_FS, MAX_DEVICE_AUD_PACKET_SIZE_IN_HS))
-
-/*** OUT PACKET SIZES ***/
-#define MAX_DEVICE_AUD_PACKET_SIZE_OUT_HS  (MAX_PACKETSIZE_OUT_HS + 4)
-#define MAX_DEVICE_AUD_PACKET_SIZE_OUT_FS  (MAX_PACKETSIZE_OUT_FS + 4)
-
-#define MAX_DEVICE_AUD_PACKET_SIZE_OUT (XUA_MAX(MAX_DEVICE_AUD_PACKET_SIZE_OUT_FS, MAX_DEVICE_AUD_PACKET_SIZE_OUT_HS))
-
-/*** BUFFER SIZES ***/
-/* How many packets to allow for in buffer - minimum is 5.
-2 for having in the aud_to_host buffer when it comes out of underflow, space available for 2 more for to accommodate cases when
-2 pkts from audio hub get written into the aud_to_host buffer within 1 SOF period, and space for 1 extra packet to ensure that
-when the 4th packet gets written to the buffer, there's space to accommodate the next packet, otherwise handle_audio_request() will
-drop packets after writing the 4th packet in the buffer
-*/
-#define BUFFER_PACKET_COUNT (5)
-
-#define BUFF_SIZE_OUT_HS    (MAX_DEVICE_AUD_PACKET_SIZE_OUT_HS * BUFFER_PACKET_COUNT)
-#define BUFF_SIZE_OUT_FS    (MAX_DEVICE_AUD_PACKET_SIZE_OUT_FS * BUFFER_PACKET_COUNT)
-
-#define BUFF_SIZE_IN_HS     (MAX_DEVICE_AUD_PACKET_SIZE_IN_HS * BUFFER_PACKET_COUNT)
-#define BUFF_SIZE_IN_FS     (MAX_DEVICE_AUD_PACKET_SIZE_IN_FS * BUFFER_PACKET_COUNT)
-
-#define BUFF_SIZE_OUT       XUA_MAX(BUFF_SIZE_OUT_HS, BUFF_SIZE_OUT_FS)
-#define BUFF_SIZE_IN        XUA_MAX(BUFF_SIZE_IN_HS, BUFF_SIZE_IN_FS)
-
-#define OUT_BUFFER_PREFILL  (XUA_MAX(MAX_DEVICE_AUD_PACKET_SIZE_OUT_HS, MAX_DEVICE_AUD_PACKET_SIZE_OUT_FS))
-
-#endif
+#endif /* XUA_BUFFER_H */

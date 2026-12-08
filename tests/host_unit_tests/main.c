@@ -10,12 +10,16 @@ void run_pkt_fifo_tests(void);
 void run_stream_tests(void);
 void run_feedback_tests(void);
 void run_threaded_tests(void);
+void run_feedback_tests2(void);
+void run_feedback_tests3(void);
 
 int main(void)
 {
     run_pkt_fifo_tests();
     run_stream_tests();
     run_feedback_tests();
+    run_feedback_tests2();
+    run_feedback_tests3();
     run_threaded_tests();
     printf("\n%d checks, %d failures\n", th_checks, th_failures);
     return th_failures ? 1 : 0;

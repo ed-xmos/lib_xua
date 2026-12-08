@@ -100,3 +100,83 @@ void run_feedback_tests(void)
     RUN(test_update_period);
     RUN(test_encode);
 }
+
+static void test_rejects_implausible(void)
+{
+    /* Dead MCLK (timestamps never change) must not drive the rate to zero */
+    xua_feedback_t fb;
+    xua_feedback_reset(&fb, 48000, 24576000, true);
+    for (int i = 0; i < XUA_FEEDBACK_SOF_PERIOD * 4; i++)
+        xua_feedback_on_sof(&fb, 1234);
+    CHECK_EQ(xua_feedback_speed(&fb), 6u << 16);
+    CHECK(fb.rejected >= 3);
+
+    /* 2% fast is rejected, 0.05% fast is accepted */
+    CHECK(fabs(simulate(48000, 24576000, 24576000 * 1.02, true, 4) - 6.0) < 1e-9);
+    CHECK(fabs(simulate(48000, 24576000, 24576000 * 1.0005, true, 4) - 6.0 * 1.0005) < 1.0 / 4096);
+}
+
+void run_feedback_tests2(void)
+{
+    RUN(test_rejects_implausible);
+}
+
+/* Client exchanging frames at fs_actual, timestamped with a 100MHz timer
+ * plus +/- jitter; SOFs every 125us of host time. */
+static double simulate_frames(uint32_t fs, double fs_actual, double jitter_ticks, int updates)
+{
+    xua_feedback_t fb;
+    xua_feedback_reset(&fb, fs, 0, true);
+    const double frame_ticks = 1e8 / fs_actual;
+    double t = 5e8;           /* Arbitrary start (timer wraps are exercised below) */
+    double next_frame = t;
+    uint32_t count = 0, count_time = 0;
+    uint32_t rng = 1;
+    int got = 0;
+    while (got < updates)
+    {
+        double next_sof = t + 12500.0;
+        while (next_frame < next_sof)
+        {
+            rng = rng * 1103515245u + 12345u;
+            double j = ((int)((rng >> 8) % 2001) - 1000) / 1000.0 * jitter_ticks;
+            count++;
+            count_time = (uint32_t)(uint64_t)(next_frame + j);
+            next_frame += frame_ticks;
+        }
+        t = next_sof;
+        uint64_t pos = xua_feedback_frame_pos(count, count_time, (uint32_t)(uint64_t)t, fs);
+        got += xua_feedback_on_sof_frames(&fb, pos);
+    }
+    return xua_feedback_speed(&fb) / 65536.0;
+}
+
+static void test_frame_timing_feedback(void)
+{
+    /* Exact, offset and jittered clients; 44.1k exercises fractional packets */
+    CHECK(fabs(simulate_frames(48000, 48000, 0, 4) - 6.0) < 1.0 / 16384);
+    CHECK(fabs(simulate_frames(48000, 48000 * 1.0002, 50, 8) - 6.0 * 1.0002) < 1.0 / 4096);
+    CHECK(fabs(simulate_frames(44100, 44100 * 0.9999, 50, 8) - 5.5125 * 0.9999) < 1.0 / 4096);
+    /* 1us jitter at 192k = 0.19 frame per window edge: <= 2*0.19/128 per update */
+    CHECK(fabs(simulate_frames(192000, 192000, 100, 8) - 24.0) < 0.4 / 128);
+}
+
+static void test_frame_timing_stalled_client(void)
+{
+    xua_feedback_t fb;
+    xua_feedback_reset(&fb, 48000, 0, true);
+    uint32_t now = 0xFFFF0000u; /* Wraps */
+    for (int i = 0; i < XUA_FEEDBACK_SOF_PERIOD * 4; i++)
+    {
+        now += 12500;
+        xua_feedback_on_sof_frames(&fb, xua_feedback_frame_pos(1000, 0xFFFF0000u, now, 48000));
+    }
+    CHECK_EQ(xua_feedback_speed(&fb), 6u << 16); /* Nominal kept */
+    CHECK(fb.rejected >= 3);
+}
+
+void run_feedback_tests3(void)
+{
+    RUN(test_frame_timing_feedback);
+    RUN(test_frame_timing_stalled_client);
+}

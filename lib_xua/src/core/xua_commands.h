@@ -46,7 +46,10 @@ enum
 #define XUA_EXIT                10
 
 
-#include "dsd_support.h"
+/* DSD modes (DSD itself is not supported by this version) */
+#define DSD_MODE_OFF          0
+#define DSD_MODE_DOP          1
+#define DSD_MODE_NATIVE       2
 
 #endif
 

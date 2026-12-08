@@ -19,6 +19,7 @@ void xua_feedback_reset(xua_feedback_t *fb, uint32_t sample_rate, uint32_t mclk_
     fb->accum = 0;
     fb->remainder = 0;
     fb->speed = xua_feedback_nominal(sample_rate, high_speed);
+    fb->rejected = 0;
 }
 
 bool xua_feedback_on_sof(xua_feedback_t *fb, uint16_t mclk_ts)
@@ -59,7 +60,76 @@ bool xua_feedback_on_sof(xua_feedback_t *fb, uint16_t mclk_ts)
     fb->remainder = total % fb->mclk_hz;
     fb->accum = 0;
 
-    fb->speed = fb->high_speed ? (clocks << 3) : (clocks << 6);
+    const uint32_t speed = fb->high_speed ? (clocks << 3) : (clocks << 6);
+
+    /* Reject implausible measurements (e.g. MCLK not reaching the count port,
+     * or MCLK changing). Real clocks are within a few hundred ppm. */
+    const uint32_t nominal = xua_feedback_nominal(fb->sample_rate, fb->high_speed);
+    const uint32_t tol = nominal / XUA_FEEDBACK_MAX_DEVIATION_DIV;
+    if (speed < nominal - tol || speed > nominal + tol)
+    {
+        fb->rejected++;
+        fb->remainder = 0;
+        return false;
+    }
+
+    fb->speed = speed;
+    return true;
+}
+
+static bool feedback_plausible(xua_feedback_t *fb, uint32_t speed)
+{
+    const uint32_t nominal = xua_feedback_nominal(fb->sample_rate, fb->high_speed);
+    const uint32_t tol = nominal / XUA_FEEDBACK_MAX_DEVIATION_DIV;
+    if (speed < nominal - tol || speed > nominal + tol)
+    {
+        fb->rejected++;
+        return false;
+    }
+    return true;
+}
+
+uint64_t xua_feedback_frame_pos(uint32_t count, uint32_t count_time, uint32_t now, uint32_t sample_rate)
+{
+    /* frac = dt * fs / 100MHz, in Q16 */
+    const uint32_t dt = now - count_time;
+    uint64_t frac = (((uint64_t)dt * sample_rate) << 16) / 100000000u;
+    if (frac > (2u << 16))
+    {
+        frac = 2u << 16;
+    }
+    return ((uint64_t)count << 16) + frac;
+}
+
+bool xua_feedback_on_sof_frames(xua_feedback_t *fb, uint64_t frame_pos_q16)
+{
+    if (!fb->have_last)
+    {
+        fb->last_pos = frame_pos_q16;
+        fb->have_last = true;
+        fb->sof_count = 0;
+        fb->remainder = 0;
+        return false;
+    }
+    if (++fb->sof_count < XUA_FEEDBACK_SOF_PERIOD)
+    {
+        return false;
+    }
+    fb->sof_count = 0;
+
+    /* Q16 frames over the window / window length = Q16 frames per SOF.
+     * Window edges telescope, so timestamp jitter does not accumulate. */
+    const uint64_t delta = frame_pos_q16 - fb->last_pos + fb->remainder;
+    fb->last_pos = frame_pos_q16;
+    const uint32_t speed = (uint32_t)(delta / XUA_FEEDBACK_SOF_PERIOD);
+    fb->remainder = delta % XUA_FEEDBACK_SOF_PERIOD;
+
+    if (!feedback_plausible(fb, speed))
+    {
+        fb->remainder = 0;
+        return false;
+    }
+    fb->speed = speed;
     return true;
 }
 

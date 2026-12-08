@@ -41,7 +41,6 @@
 #include "hostactive.h"
 #include "suspend.h"
 #include "vendorrequests.h"
-#include "xc_ptr.h"
 #include "xua_ep0_uacreqs.h"
 
 #if XUA_OR_STATIC_HID_ENABLED

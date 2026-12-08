@@ -1,109 +1,64 @@
 // Copyright 2011-2026 XMOS LIMITED.
 // This Software is subject to the terms of the XMOS Public Licence: Version 1.
-#ifndef _XUA_AUDIOHUB_H_
-#define _XUA_AUDIOHUB_H_
-
-#if defined(__XC__) || defined(__DOXYGEN__)
-
-#include "xua.h"
-
-#if XUA_USB_EN
-#include "dfu_interface.h"
-#endif
-
-#if CODEC_MASTER
-    #define i2s_clk_port_type in_buffered_port_32_t
-#else
-    #define i2s_clk_port_type out_buffered_port_32_t
-#endif
-
-/** The audio driver thread.
+/**
+ * @file xua_audiohub.h
+ * @brief I2S/TDM audio hub.
  *
- *  This function drives I2S ports and handles samples to/from other digital
- *  I/O threads.
- *
- *  \param c_aud                Audio sample channel connected to the mixer() thread or the
- *                              decouple() thread
- *
- *  \param clk_audio_mclk       Nullable clockblock to be clocked from master clock
- *
- *  \param clk_audio_bclk       Nullable clockblock to be clocked from i2s bit clock
- *
- *  \param p_mclk_in            Master clock inport port (must be 1-bit). Use null when xcore is slave
- *
- *  \param p_lrclk              Nullable port for I2S sample clock
- *
- *  \param p_bclk               Nullable port for I2S bit clock
- *
- *  \param p_i2s_dac            Nullable array of ports for I2S data output lines
- *
- *  \param p_i2s_adc            Nullable array of ports for I2S data input lines
- *
- *  \param i_SoftPll            Interface to software PLL task
- *
- *  \param c_spdif_tx           Channel connected to S/PDIF transmitter core from lib_spdif
- *
- *  \param c_dig                Channel connected to the clockGen() thread for
- *                              receiving/transmitting samples
- *
- *  \param c_audio_rate_change  Channel notifying ep_buffer of an mclk frequency change and sync for stable clock
- *
- *  \param dfuInterface         Interface supporting DFU methods
- *
- *  \param c_pdm_in             Channel for receiving decimated PDM samples
+ * The audio hub drives (or follows) an I2S/TDM bus and exchanges one frame of
+ * samples per sample period with the USB buffering using the generic
+ * xua_audio_if.h protocol. It is just one possible client of that protocol.
  */
-void XUA_AudioHub(
-    NULLABLE_RESOURCE(chanend, c_aud),
-    NULLABLE_RESOURCE(clock, clk_audio_mclk),
-    NULLABLE_RESOURCE(clock, clk_audio_bclk), NULLABLE_RESOURCE(in_port_t, p_mclk_in)
-    , NULLABLE_RESOURCE(i2s_clk_port_type, p_lrclk)
-    , NULLABLE_RESOURCE(i2s_clk_port_type, p_bclk)
-    , NULLABLE_ARRAY_OF_SIZE(out_buffered_port_32_t, p_i2s_dac, I2S_WIRES_DAC)
-    , NULLABLE_ARRAY_OF_SIZE(in_buffered_port_32_t, p_i2s_adc, I2S_WIRES_ADC)
-#if (XUA_SPDIF_TX_EN) || defined(__DOXYGEN__)
-    , chanend c_spdif_tx
-#endif
-#if (XUA_SPDIF_RX_EN || XUA_ADAT_RX_EN || defined(__DOXYGEN__))
-    , chanend c_dig
-#endif
-#if (ADJUSTABLE_MCLK_REQUIRED || defined(__DOXYGEN__))
-    , chanend c_audio_rate_change
-#endif
-#if (((XUA_XUD_TILE_NUM != 0) && (XUA_AUDIO_IO_TILE_NUM == 0) && (XUA_DFU_EN == 1)) || defined(__DOXYGEN__))
-   , NULLABLE_SERVER_INTERFACE(i_dfu, dfuInterface)
-#endif
-#if (XUA_NUM_PDM_MICS > 0 || defined(__DOXYGEN__))
-    , chanend c_pdm_in
-#endif
-);
+#ifndef XUA_AUDIOHUB_H
+#define XUA_AUDIOHUB_H
 
-void SpdifTxWrapper(chanend c_spdif_tx);
+#include <xccompat.h>
 
-#endif // __XC__
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#if !defined(__XC__)
+#include <stdint.h>
+#include <xcore/chanend.h>
+#include "xua_config.h"
+
+/** Max data lines per direction. */
+#define XUA_I2S_MAX_LINES   (8)
+
+/** Hardware resources used by the audio hub. Port/clock IDs, e.g. XS1_PORT_1A. */
+typedef struct
+{
+    unsigned p_mclk;                        /**< MCLK input (1-bit) - master mode only */
+    unsigned p_bclk;                        /**< Bit clock (1-bit) */
+    unsigned p_lrclk;                       /**< Word clock / frame sync (1-bit) */
+    unsigned p_dac[XUA_I2S_MAX_LINES];      /**< Output data lines (1-bit) */
+    unsigned p_adc[XUA_I2S_MAX_LINES];      /**< Input data lines (1-bit) */
+    unsigned clk_bclk;                      /**< Clock block for the bit clock, e.g. XS1_CLKBLK_3 */
+} xua_i2s_resources_t;
 
 /**
- * @brief   User buffer management code
+ * I2S/TDM audio hub task. Never returns. Uses one hardware thread.
  *
- * This function is called at the sample rate of the USB Audio stack (e.g,. 48 kHz) and between the two parameter arrays
- * contain a full multi-channel audio-frame. The first array carries all the data that has been received from the USB host
- * and is to be presented to the audio interfaces. The second array carries all the data received from the interfaces and
- * is to be presented to the USB host. The user can chose to intercept and overwrite the samples stored in these arrays.
+ * @param cfg       Configuration (i2s, clock and hw sections are used)
+ * @param res       Ports and clock block
+ * @param c_audio   Channel end connected to xua_buffer_task() (c_audio)
+ */
+void xua_audiohub_task(const xua_config_t *cfg, const xua_i2s_resources_t *res, chanend_t c_audio);
+#endif
+
+/**
+ * @brief   User buffer management code (legacy hook, weak default does nothing).
  *
- * \param sampsFromUsbToAudio    Samples received from USB host and to be presented to audio interfaces
- *
- * \param sampsFromAudioToUsb    Samples received from the audio interfaces and to be presented to the USB host
-*/
+ * Called once per sample frame with the samples received from the host and
+ * the samples about to be sent to the host. May modify either in place.
+ */
 void UserBufferManagement(unsigned sampsFromUsbToAudio[], unsigned sampsFromAudioToUsb[]);
 
-/**
- * @brief   User buffer managment init code
- *
- * This function is called once, before the first call to UserBufferManagement(), and can be used to initialise any
- * related user state
- *
- * \param sampFreq               The initial sample frequency
- *
- */
+/** Called before the first UserBufferManagement() after each (re)start. */
 void UserBufferManagementInit(unsigned sampFreq);
 
-#endif // _XUA_AUDIOHUB_H_
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* XUA_AUDIOHUB_H */

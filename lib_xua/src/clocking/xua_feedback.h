@@ -23,6 +23,9 @@ extern "C" {
 /** SOF intervals averaged per feedback update (16ms at HS, 128ms at FS). */
 #define XUA_FEEDBACK_SOF_PERIOD     (128)
 
+/** Measurements further than nominal/DIV from nominal are rejected (1%). */
+#define XUA_FEEDBACK_MAX_DEVIATION_DIV  (100)
+
 typedef struct
 {
     uint32_t sample_rate;   /**< Nominal sample rate (Hz) */
@@ -30,10 +33,12 @@ typedef struct
     bool     high_speed;    /**< HS (8000 SOF/s) or FS (1000 SOF/s) */
     bool     have_last;     /**< last_ts is valid */
     uint16_t last_ts;
+    uint64_t last_pos;      /**< Frame position (Q16) at the start of the window */
     uint32_t sof_count;
     uint64_t accum;
     uint64_t remainder;
     uint32_t speed;         /**< Latest rate, samples per (micro)frame, 16.16 */
+    uint32_t rejected;      /**< Implausible measurements discarded since reset */
 } xua_feedback_t;
 
 /** (Re)start feedback for a new rate / MCLK / bus speed. Sets speed to nominal. */
@@ -48,6 +53,22 @@ uint32_t xua_feedback_nominal(uint32_t sample_rate, bool high_speed);
  * @return true if fb->speed was updated
  */
 bool xua_feedback_on_sof(xua_feedback_t *fb, uint16_t mclk_ts);
+
+/**
+ * Process one SOF using the audio client's frame position instead of an MCLK
+ * count. Works wherever the audio clock is not visible on the USB tile.
+ * @param frame_pos_q16  Frames exchanged with the audio client up to this SOF,
+ *                       16.16 fixed point (fraction interpolated from timestamps)
+ * @return true if fb->speed was updated
+ */
+bool xua_feedback_on_sof_frames(xua_feedback_t *fb, uint64_t frame_pos_q16);
+
+/**
+ * Interpolated frame position in 16.16 at time @p now, given that frame
+ * number @p count was exchanged at @p count_time (100MHz reference timer).
+ * The fraction is clamped to 2 frames so a stalled client cannot run away.
+ */
+uint64_t xua_feedback_frame_pos(uint32_t count, uint32_t count_time, uint32_t now, uint32_t sample_rate);
 
 /** Current rate as 16.16 samples per (micro)frame. */
 static inline uint32_t xua_feedback_speed(const xua_feedback_t *fb) { return fb->speed; }
