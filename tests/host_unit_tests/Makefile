@@ -1,0 +1,24 @@
+# Host (x86/ARM) unit tests for the hardware independent parts of lib_xua.
+# Usage: make -C tests/host_unit_tests        (builds and runs)
+
+LIB   := ../../lib_xua/src
+SRCS  := $(LIB)/fifo/xua_pkt_fifo.c \
+         $(LIB)/stream/xua_stream.c \
+         $(LIB)/clocking/xua_feedback.c \
+         main.c test_pkt_fifo.c test_stream.c test_feedback.c test_threaded.c
+INC   := -I. -I$(LIB)/fifo -I$(LIB)/stream -I$(LIB)/clocking
+CFLAGS ?= -O1 -g -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all
+BUILD := build
+
+.PHONY: all run clean
+all: run
+
+$(BUILD)/xua_host_tests: $(SRCS) $(wildcard *.h) $(wildcard $(LIB)/*/*.h)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(INC) $(SRCS) -o $@ -lm -lpthread
+
+run: $(BUILD)/xua_host_tests
+	./$(BUILD)/xua_host_tests
+
+clean:
+	rm -rf $(BUILD)
