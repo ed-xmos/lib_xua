@@ -11,11 +11,12 @@ static inline uint32_t frame_bytes(xua_stream_format_t fmt)
 
 /* ======================================================================= OUT */
 
-void xua_out_stream_init(xua_out_stream_t *s, xua_pkt_fifo_t *fifo, uint32_t prefill_pkts)
+void xua_out_stream_init(xua_out_stream_t *s, xua_pkt_fifo_t *fifo, uint32_t prefill_pkts, uint32_t max_pkts)
 {
     memset(s, 0, sizeof(*s));
     s->fifo = fifo;
     s->prefill_pkts = prefill_pkts ? prefill_pkts : 1;
+    s->max_pkts = (max_pkts && max_pkts < s->prefill_pkts) ? s->prefill_pkts : max_pkts;
     s->underflow = true;
 }
 
@@ -73,6 +74,14 @@ bool xua_out_stream_pop_frame(xua_out_stream_t *s, int32_t *samples, unsigned n_
             return false;
         }
         s->underflow = false;
+    }
+
+    /* Between packets: keep latency bounded if a backlog has built up */
+    if (!s->in_pkt && s->max_pkts && xua_pkt_fifo_count(s->fifo) > s->max_pkts)
+    {
+        const uint32_t before = xua_pkt_fifo_count(s->fifo);
+        xua_pkt_fifo_read_trim(s->fifo, s->prefill_pkts);
+        s->trimmed_pkts += before - xua_pkt_fifo_count(s->fifo);
     }
 
     if (!s->in_pkt && !out_next_packet(s))

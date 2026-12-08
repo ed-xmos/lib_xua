@@ -61,7 +61,7 @@ static void test_out_prefill_and_order(void)
     xua_pkt_fifo_t f;
     xua_out_stream_t s;
     xua_pkt_fifo_init(&f, storage, sizeof(storage) / 4, MAX_PKT);
-    xua_out_stream_init(&s, &f, 2);
+    xua_out_stream_init(&s, &f, 2, 0);
     xua_stream_format_t fmt = {2, 4};
     xua_out_stream_restart(&s, fmt);
 
@@ -104,7 +104,7 @@ static void test_out_formats(void)
         xua_pkt_fifo_t f;
         xua_out_stream_t s;
         xua_pkt_fifo_init(&f, storage, sizeof(storage) / 4, MAX_PKT);
-        xua_out_stream_init(&s, &f, 1);
+        xua_out_stream_init(&s, &f, 1, 0);
         xua_out_stream_restart(&s, fmts[k]);
         host_send(&f, fmts[k], 5, 0x100);
 
@@ -125,7 +125,7 @@ static void test_out_malformed_packets(void)
     xua_pkt_fifo_t f;
     xua_out_stream_t s;
     xua_pkt_fifo_init(&f, storage, sizeof(storage) / 4, MAX_PKT);
-    xua_out_stream_init(&s, &f, 1);
+    xua_out_stream_init(&s, &f, 1, 0);
     xua_stream_format_t fmt = {2, 4};
     xua_out_stream_restart(&s, fmt);
 
@@ -151,7 +151,7 @@ static void test_out_restart_discards(void)
     xua_pkt_fifo_t f;
     xua_out_stream_t s;
     xua_pkt_fifo_init(&f, storage, sizeof(storage) / 4, MAX_PKT);
-    xua_out_stream_init(&s, &f, 1);
+    xua_out_stream_init(&s, &f, 1, 0);
     xua_stream_format_t fmt = {2, 4};
     xua_out_stream_restart(&s, fmt);
     host_send(&f, fmt, 3, 1);
@@ -162,6 +162,34 @@ static void test_out_restart_discards(void)
     xua_out_stream_restart(&s, fmt2);
     CHECK(xua_pkt_fifo_is_empty(&f));
     CHECK(!xua_out_stream_pop_frame(&s, smp, 2));
+}
+
+static void test_out_backlog_is_bounded(void)
+{
+    /* Client stalled while the host kept sending: the backlog is cut back to
+     * the prefill level at the next packet boundary, oldest data first */
+    xua_pkt_fifo_t f;
+    xua_out_stream_t s;
+    xua_pkt_fifo_init(&f, storage, sizeof(storage) / 4, MAX_PKT);
+    xua_out_stream_init(&s, &f, 2, 4);
+    xua_stream_format_t fmt = {2, 4};
+    xua_out_stream_restart(&s, fmt);
+
+    for (int p = 0; p < 3; p++)
+        host_send(&f, fmt, 1, 0x100 * (p + 1));
+    int32_t smp[2];
+    CHECK(xua_out_stream_pop_frame(&s, smp, 2));        /* Within the limit: no trim */
+    CHECK_EQ(smp[0], 0x100 << 8);
+    CHECK_EQ(s.trimmed_pkts, 0);
+
+    for (int p = 3; p < 8; p++)                         /* Backlog of 7 > 4 */
+        host_send(&f, fmt, 1, 0x100 * (p + 1));
+    CHECK(xua_out_stream_pop_frame(&s, smp, 2));
+    CHECK_EQ(s.trimmed_pkts, 5);                        /* 7 -> 2 */
+    CHECK_EQ(smp[0], 0x700 << 8);                       /* Newest two remain */
+    CHECK(xua_out_stream_pop_frame(&s, smp, 2));
+    CHECK_EQ(smp[0], 0x800 << 8);
+    CHECK_EQ(xua_pkt_fifo_count(&f), 0);
 }
 
 /* ------------------------------------------------------------ IN */
@@ -276,6 +304,7 @@ void run_stream_tests(void)
     RUN(test_out_formats);
     RUN(test_out_malformed_packets);
     RUN(test_out_restart_discards);
+    RUN(test_out_backlog_is_bounded);
     RUN(test_in_packet_sizes_follow_speed);
     RUN(test_in_drops_when_full);
     RUN(test_in_zero_and_huge_speed_clamped);

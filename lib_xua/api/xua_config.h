@@ -92,6 +92,7 @@ typedef struct
 
     /* Buffering */
     uint8_t  out_prefill_pkts;      /**< OUT packets buffered before playback starts */
+    uint8_t  out_max_pkts;          /**< OUT backlog above which the oldest packets are dropped (0 = no limit) */
     uint8_t  in_start_pkts;         /**< IN packets buffered before data is sent to the host */
     uint8_t  in_max_pkts;           /**< IN backlog above which the oldest packets are dropped */
     uint16_t max_pkt_bytes_out;     /**< Largest OUT packet (bytes) */

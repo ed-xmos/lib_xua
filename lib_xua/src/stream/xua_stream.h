@@ -36,14 +36,23 @@ typedef struct
     xua_pkt_fifo_t *fifo;
     xua_stream_format_t fmt;
     uint32_t prefill_pkts;  /**< Packets to buffer before leaving underflow */
+    uint32_t max_pkts;      /**< Backlog above which the oldest packets are dropped (0 = no limit) */
     const uint8_t *rd;      /**< Read pointer inside the current packet */
     uint32_t remaining;     /**< Bytes left in the current packet */
     bool in_pkt;            /**< Currently consuming a packet */
     bool underflow;         /**< Outputting silence while (re)filling */
     uint32_t underflow_count; /**< Number of times underflow was entered (stats) */
+    uint32_t trimmed_pkts;    /**< Packets dropped to bound the backlog (stats) */
 } xua_out_stream_t;
 
-void xua_out_stream_init(xua_out_stream_t *s, xua_pkt_fifo_t *fifo, uint32_t prefill_pkts);
+/**
+ * @param prefill_pkts  Packets to buffer before playback (re)starts
+ * @param max_pkts      If the backlog ever exceeds this (e.g. the audio client
+ *                      stalled while the host kept sending) the oldest packets
+ *                      are dropped back to prefill_pkts, bounding latency.
+ *                      0 = no limit.
+ */
+void xua_out_stream_init(xua_out_stream_t *s, xua_pkt_fifo_t *fifo, uint32_t prefill_pkts, uint32_t max_pkts);
 
 /** Discard buffered data, switch to @p fmt and re-enter prefill. Reader side of the FIFO. */
 void xua_out_stream_restart(xua_out_stream_t *s, xua_stream_format_t fmt);

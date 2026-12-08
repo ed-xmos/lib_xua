@@ -41,6 +41,7 @@ typedef struct
 {
     uint32_t out_underflows;    /**< OUT FIFO ran dry while streaming (host late / device fast) */
     uint32_t out_overflows;     /**< OUT FIFO full, host packets dropped */
+    uint32_t out_trimmed;       /**< OUT packets dropped to bound the backlog (see usb.out_max_pkts) */
     uint32_t in_underflows;     /**< IN FIFO empty, zeros sent to host */
     uint32_t in_dropped;        /**< IN FIFO full, device packets dropped */
 } xua_buffer_stats_t;
@@ -56,6 +57,7 @@ typedef struct
     volatile uint32_t frame_time;   /**< Reference time of the latest frame - decouple half */
     volatile uint32_t out_underflows;   /* Stats, see xua_buffer_stats_t */
     volatile uint32_t out_overflows;
+    volatile uint32_t out_trimmed;
     volatile uint32_t in_underflows;
     volatile uint32_t in_dropped;
 } xua_buffer_status_t;

@@ -105,6 +105,8 @@ static void user_bm_init(const hub_t *h)
 static bool handle_event(hub_t *h, const xua_audio_event_t *evt)
 {
 #if XUA_DEBUG_STATS
+    /* Only print when streaming stops: xSCOPE printf blocks and would disturb a start */
+    if (evt->type == XUA_AUDIO_EVT_STREAM_STOP)
     printf("xua_audiohub: %lu I2S timing slips at %lu Hz, ch0 jumps %lu in %lu frames, peak %08lx, first %08lx %08lx %08lx %08lx\n",
            h->slips, h->rate, h->dbg_jumps, h->dbg_frames, h->dbg_max,
            h->dbg_first[0], h->dbg_first[1], h->dbg_first[2], h->dbg_first[3]);

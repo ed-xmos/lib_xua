@@ -77,6 +77,7 @@ void xua_config_from_defines(xua_config_t *cfg)
     cfg->usb.high_speed         = (XUA_USB_BUS_SPEED == 2);
     cfg->usb.uac1               = (AUDIO_CLASS == 1);
     cfg->usb.out_prefill_pkts   = 2;
+    cfg->usb.out_max_pkts       = 6;
     cfg->usb.in_start_pkts      = 2;
     cfg->usb.in_max_pkts        = 4;
     cfg->usb.max_pkt_bytes_out  = XUA_MAX(MAX_PACKETSIZE_OUT_HS, MAX_PACKETSIZE_OUT_FS);

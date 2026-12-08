@@ -52,11 +52,12 @@ void xua_buffer_get_stats(xua_buffer_mem_t *mem, xua_buffer_stats_t *stats, bool
     volatile xua_buffer_status_t *st = &mem->status;
     stats->out_underflows = st->out_underflows;
     stats->out_overflows = st->out_overflows;
+    stats->out_trimmed = st->out_trimmed;
     stats->in_underflows = st->in_underflows;
     stats->in_dropped = st->in_dropped;
     if (reset)
     {
-        st->out_underflows = st->out_overflows = st->in_underflows = st->in_dropped = 0;
+        st->out_underflows = st->out_overflows = st->out_trimmed = st->in_underflows = st->in_dropped = 0;
     }
 }
 
@@ -144,9 +145,15 @@ typedef struct usb_state
     unsigned fb_len;
 
     unsigned pending_ep0_cmd;   /* EP0 command awaiting the decouple ack (0 = none) */
+#if XUA_DEBUG_STATS
+    uint32_t dbg_out_pkts, dbg_out_peak, dbg_sofs;
+#endif
 } usb_state_t;
 
 static void dec_on_cmd(struct dec_state *d, dec_cmd_t cmd, uint32_t a0, uint32_t a1, uint32_t a2);
+#if XUA_DEBUG_STATS
+static uint32_t dec_dbg_take_frames(struct dec_state *d);
+#endif
 
 static inline uint16_t port_timestamp(port_t p)
 {
@@ -357,7 +364,11 @@ static void usb_on_ep0_cmd(usb_state_t *s)
     }
 
 #if XUA_DEBUG_STATS
-    printf("xua_buffer: ep0 cmd %u, feedback speed %08lx rejected %lu\n", cmd, s->fb.speed, s->fb.rejected);
+    /* Only print at stream stop: xSCOPE printf blocks and would disturb a start */
+    if (cmd == XUA_STREAM_CTL_OUTPUT_STOP || cmd == XUA_STREAM_CTL_INPUT_STOP)
+    printf("xua_buffer: ep0 cmd %u, feedback speed %08lx rejected %lu, out pkts %lu peak level %lu, frames out %lu\n",
+           cmd, s->fb.speed, s->fb.rejected, s->dbg_out_pkts, s->dbg_out_peak, dec_dbg_take_frames(s->ctx->dec));
+    s->dbg_out_pkts = s->dbg_out_peak = 0;
 #endif
     /* Set before sending: in lite mode the ack can come back synchronously */
     s->pending_ep0_cmd = cmd;
@@ -398,6 +409,12 @@ static void usb_on_sof(usb_state_t *s)
     {
         out_arm(s);                 /* Recover from OUT FIFO full */
     }
+#if XUA_DEBUG_STATS && XUA_DEBUG_LEVELS
+    if (s->ep_out && ++s->dbg_sofs % 400 == 0)    /* Every 50ms at HS */
+    {
+        printf("lvl %lu armed %d\n", s->ctx->out_fifo.wr_pkts - s->ctx->out_fifo.rd_pkts, s->out_armed);
+    }
+#endif
 }
 
 static void usb_on_out(usb_state_t *s)
@@ -412,6 +429,11 @@ static void usb_on_out(usb_state_t *s)
     if (res == XUD_RES_OKAY && len > 0)
     {
         xua_pkt_fifo_write_commit(&s->ctx->out_fifo, len);
+#if XUA_DEBUG_STATS
+        s->dbg_out_pkts++;
+        const uint32_t level = s->ctx->out_fifo.wr_pkts - s->ctx->out_fifo.rd_pkts;
+        if (level > s->dbg_out_peak) s->dbg_out_peak = level;
+#endif
     }
     else
     {
@@ -486,7 +508,19 @@ typedef struct dec_state
     xua_audio_event_t evt;
     bool awaiting_client_ack;   /* Event delivered, waiting for the client's END */
     bool busy;                  /* Command in progress */
+#if XUA_DEBUG_STATS
+    uint32_t dbg_frames_out;    /* Frames popped from the OUT stream */
+#endif
 } dec_state_t;
+
+#if XUA_DEBUG_STATS
+static uint32_t dec_dbg_take_frames(struct dec_state *d)
+{
+    const uint32_t n = d->dbg_frames_out;
+    d->dbg_frames_out = 0;
+    return n;
+}
+#endif
 
 /* Link: decouple half -> USB half */
 static void link_send_ack(dec_state_t *d)
@@ -515,13 +549,16 @@ static void dec_report_stats(dec_state_t *d)
 {
     volatile xua_buffer_status_t *st = d->ctx->status;
     st->out_underflows += d->out.underflow_count;
+    st->out_trimmed += d->out.trimmed_pkts;
+    d->out.trimmed_pkts = 0;
     st->in_dropped += d->in.dropped_pkts;
     d->out.underflow_count = 0;
     d->in.dropped_pkts = 0;
 #if XUA_DEBUG_STATS
-    printf("xua_buffer: out underflow %lu overflow %lu, in underflow %lu dropped %lu\n",
-           st->out_underflows, st->out_overflows, st->in_underflows, st->in_dropped);
-    st->out_underflows = st->out_overflows = st->in_underflows = st->in_dropped = 0;
+    if (st->out_underflows || st->out_overflows || st->out_trimmed || st->in_underflows || st->in_dropped)
+    printf("xua_buffer: out underflow %lu overflow %lu trimmed %lu, in underflow %lu dropped %lu\n",
+           st->out_underflows, st->out_overflows, st->out_trimmed, st->in_underflows, st->in_dropped);
+    st->out_underflows = st->out_overflows = st->out_trimmed = st->in_underflows = st->in_dropped = 0;
 #endif
 }
 
@@ -627,7 +664,11 @@ static void dec_next_out_frame(dec_state_t *d, int32_t *frame, unsigned n)
         memset(frame, 0, n * sizeof(int32_t));
         return;
     }
+#if XUA_DEBUG_STATS
+    d->dbg_frames_out += xua_out_stream_pop_frame(&d->out, frame, n);
+#else
     xua_out_stream_pop_frame(&d->out, frame, n);
+#endif
     if (d->ctx->cfg->usb.volume_out)
     {
         for (unsigned i = 0; i < n; i++)
@@ -671,6 +712,14 @@ static void dec_on_client(dec_state_t *d)
         /* Client has finished handling the event */
         chanend_check_end_token(c_audio);
         d->awaiting_client_ack = false;
+        if (d->evt.type == XUA_AUDIO_EVT_STREAM_START && d->out_active)
+        {
+            /* Nothing was consumed while the client reconfigured, but the host
+             * kept sending: discard that backlog so playback starts from a
+             * clean prefill rather than carrying the extra latency for the
+             * whole stream. */
+            xua_out_stream_restart(&d->out, d->out.fmt);
+        }
         link_send_ack(d);
         return;
     }
@@ -709,7 +758,7 @@ static void dec_init(dec_state_t *d, xua_buffer_ctx_t *ctx)
     d->ctx = ctx;
     ctx->dec = d;
 
-    xua_out_stream_init(&d->out, &ctx->out_fifo, cfg->usb.out_prefill_pkts);
+    xua_out_stream_init(&d->out, &ctx->out_fifo, cfg->usb.out_prefill_pkts, cfg->usb.out_max_pkts);
     xua_in_stream_init(&d->in, &ctx->in_fifo, ctx->mem->in_scratch, 1);
 
     const uint32_t fps = frames_per_sec(cfg->usb.high_speed && !cfg->usb.uac1);
