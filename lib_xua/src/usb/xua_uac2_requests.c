@@ -143,7 +143,7 @@ static void update_volume(xua_uac2_function_t *f, bool is_out, unsigned chan)
 static int clock_source_request(xua_uac2_function_t *f, xua_ep0_t *ep0, const USB_SetupPacket_t *sp)
 {
     const unsigned cs = sp->wValue >> 8;
-    uint8_t buf[256];
+    uint8_t buf[256] XUA_USB_ALIGNED;
     unsigned len;
 
     if (sp->bRequest == UAC2_CUR && cs == UAC2_CS_SAM_FREQ)
@@ -179,7 +179,7 @@ static int clock_source_request(xua_uac2_function_t *f, xua_ep0_t *ep0, const US
 static int clock_selector_request(xua_uac2_function_t *f, xua_ep0_t *ep0, const USB_SetupPacket_t *sp)
 {
     (void)f;
-    uint8_t buf[4];
+    uint8_t buf[4] XUA_USB_ALIGNED;
     unsigned len;
 
     if (sp->bRequest != UAC2_CUR || (sp->wValue >> 8) != UAC2_CX_CLOCK_SELECTOR)
@@ -206,7 +206,7 @@ static int feature_unit_request(xua_uac2_function_t *f, xua_ep0_t *ep0, const US
     uint8_t *mutes = is_out ? f->mutes_out : f->mutes_in;
     const unsigned cs = sp->wValue >> 8;
     const unsigned ch = sp->wValue & 0xff;
-    uint8_t buf[8];
+    uint8_t buf[8] XUA_USB_ALIGNED;
     unsigned len;
 
     if (!dir->volume || ch > dir->chans)

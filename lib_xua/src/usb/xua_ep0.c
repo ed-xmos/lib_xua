@@ -32,7 +32,7 @@ typedef struct
     xua_ep0_t ep0;
     const xua_usb_device_config_t *dev;     /* Device currently presented */
     xua_usb_descriptors_t desc;
-    uint8_t config_buf[CONFIG_BUF_BYTES];
+    uint8_t config_buf[CONFIG_BUF_BYTES] XUA_USB_ALIGNED;
 } ep0_state_t;
 
 static bool dfu_mode_active(const ep0_state_t *s)

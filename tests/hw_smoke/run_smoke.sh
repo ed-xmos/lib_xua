@@ -46,9 +46,9 @@ printf "%-8s %7s  %-6s %-6s %s\n" format rate play rec capture
 for fmt in S32_LE S16_LE; do
     for rate in 44100 48000 88200 96000 176400 192000; do
         sox -n -r $rate -b 32 -c $CHANS "$WORK/tone.wav" synth $SECS sine 997 vol 0.5 2>/dev/null
-        arecord -q -D $DEV -f S32_LE -c $CHANS -r $rate -d $SECS "$WORK/rec.wav" 2>"$WORK/arec.log" &
+        timeout $((SECS + 10)) arecord -q -D $DEV -f S32_LE -c $CHANS -r $rate -d $SECS "$WORK/rec.wav" 2>"$WORK/arec.log" &
         AP=$!
-        aplay -q -D $DEV -f $fmt "$WORK/tone.wav" 2>"$WORK/aplay.log"
+        timeout $((SECS + 10)) aplay -q -D $DEV -f $fmt "$WORK/tone.wav" 2>"$WORK/aplay.log"
         wait $AP
         pe=$(grep -ci 'err\|xrun\|underrun' "$WORK/aplay.log")
         re=$(grep -ci 'err\|xrun\|overrun' "$WORK/arec.log")
@@ -61,20 +61,21 @@ done
 
 echo
 echo "Volume controls:"
-amixer -c $CARD scontrols 2>/dev/null | sed 's/^/  /'
-for ctl in $(amixer -c $CARD scontrols 2>/dev/null | sed -n "s/.*'\(.*\)'.*/\1/p" | tr ' ' '#'); do
+timeout 5 amixer -c $CARD scontrols 2>/dev/null | sed 's/^/  /'
+for ctl in $(timeout 5 amixer -c $CARD scontrols 2>/dev/null | sed -n "s/.*'\(.*\)'.*/\1/p" | tr ' ' '#'); do
     c=${ctl//#/ }
-    amixer -q -c $CARD sset "$c" 50% 2>/dev/null && amixer -q -c $CARD sset "$c" 100% 2>/dev/null \
+    timeout 5 amixer -q -c $CARD sset "$c" 50% 2>/dev/null && timeout 5 amixer -q -c $CARD sset "$c" 100% 2>/dev/null \
         && echo "  set '$c' OK" || { echo "  set '$c' FAILED"; fail=1; }
 done
 
 echo
 echo "Feedback (host view) during playback:"
 sox -n -r 48000 -b 32 -c $CHANS "$WORK/tone.wav" synth 4 sine 997 vol 0.5 2>/dev/null
-aplay -q -D $DEV "$WORK/tone.wav" &
+timeout 15 aplay -q -D $DEV "$WORK/tone.wav" &
+FP=$!
 sleep 3
 grep -A6 'Playback:' /proc/asound/card${CARD}/stream0 | grep -i 'momentary\|feedback' | sed 's/^/  /'
-wait
+wait $FP
 
 echo
 [ $fail = 0 ] && echo "PASS" || echo "FAIL"

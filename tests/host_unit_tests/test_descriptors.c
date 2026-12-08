@@ -290,3 +290,17 @@ void run_descriptor_tests(void)
     RUN(test_composite_extension);
     RUN(test_overflow_detected);
 }
+
+/* XUD sends control data with word loads: every buffer we hand it must be aligned */
+static void test_buffers_word_aligned(void)
+{
+    static xua_usb_descriptors_t d;
+    CHECK(((uintptr_t)d.device & 3) == 0);
+    CHECK(((uintptr_t)d.bos & 3) == 0);
+    CHECK(((uintptr_t)d.msos & 3) == 0);
+}
+
+void run_descriptor_tests2(void)
+{
+    RUN(test_buffers_word_aligned);
+}

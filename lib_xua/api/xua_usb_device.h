@@ -97,24 +97,27 @@ typedef struct
 #define XUA_USB_MAX_MSOS_FUNCTIONS  (4)
 #define XUA_USB_MAX_MSOS_BYTES      (18 + XUA_USB_MAX_MSOS_FUNCTIONS * 160)
 
+/** XUD reads control transfer buffers a word at a time: keep them aligned. */
+#define XUA_USB_ALIGNED     __attribute__((aligned(4)))
+
 /** The complete descriptor set for one bus speed. */
 typedef struct
 {
-    uint8_t  device[18];
+    uint8_t  device[18] XUA_USB_ALIGNED;
     uint8_t *config;
     uint16_t config_len;
     const char *strings[XUA_USB_MAX_STRINGS];   /**< [0] = language ID */
     uint8_t  n_strings;
-    uint8_t  bos[33];                           /**< BOS with MS OS 2.0 platform capability */
+    uint8_t  bos[33] XUA_USB_ALIGNED;                           /**< BOS with MS OS 2.0 platform capability */
     uint16_t bos_len;                           /**< 0 if no function needs WinUSB */
-    uint8_t  msos[XUA_USB_MAX_MSOS_BYTES];      /**< MS OS 2.0 descriptor set */
+    uint8_t  msos[XUA_USB_MAX_MSOS_BYTES] XUA_USB_ALIGNED;      /**< MS OS 2.0 descriptor set */
     uint16_t msos_len;
 } xua_usb_descriptors_t;
 
 /**
  * Build device and configuration descriptors for one bus speed.
  *
- * @param cfg_buf  Storage for the configuration descriptor
+ * @param cfg_buf  Storage for the configuration descriptor (word aligned)
  * @return false if @p cfg_buf or the string table was too small
  */
 bool xua_usb_build_descriptors(const xua_usb_device_config_t *dev, bool high_speed,

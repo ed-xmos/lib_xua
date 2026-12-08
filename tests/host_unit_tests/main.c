@@ -14,6 +14,7 @@ void run_feedback_tests2(void);
 void run_feedback_tests3(void);
 void run_descriptor_tests(void);
 void run_volume_tests(void);
+void run_descriptor_tests2(void);
 
 int main(void)
 {
@@ -24,6 +25,7 @@ int main(void)
     run_feedback_tests3();
     run_descriptor_tests();
     run_volume_tests();
+    run_descriptor_tests2();
     run_threaded_tests();
     printf("\n%d checks, %d failures\n", th_checks, th_failures);
     return th_failures ? 1 : 0;
