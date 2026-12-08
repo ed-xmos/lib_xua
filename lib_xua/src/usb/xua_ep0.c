@@ -43,7 +43,18 @@ static bool dfu_mode_active(const ep0_state_t *s)
 /* (Re)build descriptors for the mode and bus speed now in use */
 static void build_descriptors(ep0_state_t *s)
 {
-    s->dev = dfu_mode_active(s) ? s->cfg->dfu_mode : s->cfg->runtime;
+    if (dfu_mode_active(s))
+    {
+        s->dev = s->cfg->dfu_mode;
+    }
+    else if (!xua_ep0_is_hs(&s->ep0) && s->cfg->runtime_fs)
+    {
+        s->dev = s->cfg->runtime_fs;
+    }
+    else
+    {
+        s->dev = s->cfg->runtime;
+    }
     (void)xua_usb_build_descriptors(s->dev, xua_ep0_is_hs(&s->ep0),
                                     s->config_buf, sizeof(s->config_buf), &s->desc);
 }
@@ -160,8 +171,9 @@ static void handle_bus_state(ep0_state_t *s)
         {
             dfu_process_reset_state(s->cfg->dfu_interface);
         }
+        notify_bus_reset(s);    /* Functions of the device presented until now */
         build_descriptors(s);   /* Speed and/or DFU mode may have changed */
-        notify_bus_reset(s);
+        notify_bus_reset(s);    /* Functions of the device presented from now on */
         return;
     }
 

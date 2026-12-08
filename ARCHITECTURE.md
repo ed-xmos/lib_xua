@@ -102,9 +102,14 @@ structures full of `#if`s.
   `request()` (handle control requests for its interfaces/entities). A
   function may declare a WinUSB GUID; BOS and MS OS 2.0 descriptors are then
   generated automatically.
-* `api/xua_uac2_function.h`, `api/xua_dfu_function.h` – the UAC2 audio and
-  DFU functions.
-* `api/xua_ep0.h` – `xua_ep0_task()` offers each request to the functions,
+* `api/xua_uac2_function.h`, `api/xua_uac1_function.h`,
+  `api/xua_dfu_function.h` – the UAC2 and UAC1 audio functions and DFU. The
+  two audio classes share stream/rate/volume handling
+  (`api/xua_uac_common.h`) and differ only in descriptors and request
+  encoding.
+* `api/xua_ep0.h` – `xua_ep0_task()` presents the run-time device (or an
+  optional different device at full-speed, e.g. UAC2 with a UAC1 fallback,
+  or the DFU-mode device), offers each request to its functions,
   then BOS/MS OS, then lib_xud's standard request handler. Helpers such as
   `xua_ep0_get_data()`, `xua_ep0_send()` and `xua_ep0_ack()` keep handlers
   short.
@@ -115,9 +120,9 @@ A composite device is formed by adding a function:
 static xua_usb_function_t *const fns[] = { &audio.fn, &dfu.fn, &my_vendor_fn };
 ```
 
-The host unit tests build the XK-EVK-XU316 2AMi2o2 configuration and compare
-it field by field with the descriptors read from the original XC firmware;
-they are identical.
+The host unit tests build the XK-EVK-XU316 2AMi2o2 (UAC2) and 1AMi2o2 (UAC1)
+configurations and compare them field by field with the descriptors read
+from the original XC firmware; they are identical.
 
 ## Top level
 
@@ -151,6 +156,6 @@ host's view of the feedback, and with an analog loopback measures THD+N
 ## Not (yet) carried over
 
 These give a build error if enabled: mixer, MIDI, HID, S/PDIF, ADAT, PDM
-microphones, DSD, UAC1, synchronous/adaptive modes, `AUD_TO_USB_RATIO`,
+microphones, DSD, synchronous/adaptive modes, `AUD_TO_USB_RATIO`,
 16-bit I2S slots, `XUA_USB_EN=0`, configurations without both IN and OUT
 channels, user vendor request hooks (add a function instead).

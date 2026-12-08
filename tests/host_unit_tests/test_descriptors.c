@@ -16,6 +16,8 @@
 int xua_uac2_request(xua_usb_function_t *f, struct xua_ep0 *e, const struct USB_SetupPacket *sp)
 { (void)f; (void)e; (void)sp; return XUA_REQ_NOT_HANDLED; }
 void xua_uac2_bus_reset(xua_usb_function_t *f, bool hs) { (void)f; (void)hs; }
+void xua_uac_state_init(xua_uac_state_t *st, const xua_uac_dir_config_t *out, const xua_uac_dir_config_t *in,
+                        uint32_t rate, unsigned c, volatile uint32_t *vo, volatile uint32_t *vi);
 int xua_dfu_request(xua_usb_function_t *f, struct xua_ep0 *e, const struct USB_SetupPacket *sp)
 { (void)f; (void)e; (void)sp; return XUA_REQ_NOT_HANDLED; }
 

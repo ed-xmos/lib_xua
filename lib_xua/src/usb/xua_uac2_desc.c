@@ -262,9 +262,5 @@ void xua_uac2_function_init(xua_uac2_function_t *f, const xua_uac2_config_t *cfg
     f->fn.request = xua_uac2_request;
     f->fn.bus_reset = xua_uac2_bus_reset;
     f->cfg = cfg;
-    f->c_stream_ctl = c_stream_ctl;
-    f->vol_out = vol_out;
-    f->vol_in = vol_in;
-    f->sample_rate = cfg->default_rate;
-    f->high_speed = true;
+    xua_uac_state_init(&f->st, &cfg->out, &cfg->in, cfg->default_rate, c_stream_ctl, vol_out, vol_in);
 }

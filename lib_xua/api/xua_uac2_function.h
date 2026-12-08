@@ -22,6 +22,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "xua_usb_device.h"
+#include "xua_uac_common.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -39,29 +40,12 @@ extern "C" {
 #define XUA_UAC2_ID_CLKSEL          (40)
 #define XUA_UAC2_ID_CLKSRC_INT      (41)
 
-#define XUA_UAC2_MAX_FORMATS        (3)
-#define XUA_UAC2_MAX_CHANS          (32)
+#define XUA_UAC2_MAX_FORMATS        XUA_UAC_MAX_FORMATS
+#define XUA_UAC2_MAX_CHANS          XUA_UAC_MAX_CHANS
 
-/** One alternate setting of a streaming interface. */
-typedef struct
-{
-    uint8_t subslot_bytes;      /**< 2, 3 or 4 */
-    uint8_t resolution_bits;    /**< e.g. 16, 24, 32 */
-} xua_uac2_format_t;
-
-/** One direction of the audio function. */
-typedef struct
-{
-    uint8_t  chans;                     /**< 0 to omit this direction */
-    uint8_t  n_formats;
-    xua_uac2_format_t formats[XUA_UAC2_MAX_FORMATS];
-    uint32_t channel_config;            /**< bmChannelConfig (spatial locations) */
-    uint16_t terminal_type;             /**< e.g. 0x0301 speaker, 0x0201 microphone */
-    bool     volume;                    /**< Feature unit with mute + volume */
-    const char *interface_name;         /**< AS interface string */
-    const char *terminal_name;          /**< USB streaming terminal string */
-    const char *channel_names[XUA_UAC2_MAX_CHANS];  /**< Consecutive strings, may be NULL */
-} xua_uac2_dir_config_t;
+/* Stream descriptions are shared with UAC1 (see xua_uac_common.h) */
+typedef xua_uac_format_t xua_uac2_format_t;
+typedef xua_uac_dir_config_t xua_uac2_dir_config_t;
 
 typedef struct
 {
@@ -83,22 +67,12 @@ typedef struct
 {
     xua_usb_function_t fn;              /**< Must be first */
     const xua_uac2_config_t *cfg;
-    unsigned c_stream_ctl;              /**< Channel end to xua_buffer_task (stream control) */
-    volatile uint32_t *vol_out;         /**< Q3.29 multipliers per OUT channel */
-    volatile uint32_t *vol_in;          /**< Q3.29 multipliers per IN channel */
 
     /* Allocated by describe() */
     uint8_t if_control, if_out, if_in;
     uint8_t ep_out, ep_in, ep_fb;
 
-    /* Run-time state */
-    uint32_t sample_rate;
-    uint8_t  alt_out, alt_in;
-    bool     high_speed;
-    int16_t  vols_out[XUA_UAC2_MAX_CHANS + 1];  /**< [0] = master, 1/256 dB */
-    uint8_t  mutes_out[XUA_UAC2_MAX_CHANS + 1];
-    int16_t  vols_in[XUA_UAC2_MAX_CHANS + 1];
-    uint8_t  mutes_in[XUA_UAC2_MAX_CHANS + 1];
+    xua_uac_state_t st;                 /**< Streams, rate and volume state */
 } xua_uac2_function_t;
 
 /** Initialise a UAC2 function instance. */

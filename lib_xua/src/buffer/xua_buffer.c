@@ -469,18 +469,7 @@ static void usb_start(usb_state_t *s)
     {
         out_arm(s);
     }
-    if (s->ctx->cfg->usb.uac1)
-    {
-        /* UAC1 has no stream start event and is always full-speed: start now */
-        if (s->ep_fb)
-        {
-            fb_arm(s);
-        }
-        if (s->ep_in)
-        {
-            in_send_zeros(s);
-        }
-    }
+    /* IN and feedback endpoints are armed when their stream starts */
 }
 
 /* ======================================================================
@@ -733,12 +722,6 @@ static void dec_init(dec_state_t *d, xua_buffer_ctx_t *ctx)
     d->in.max_frames = max_frames_per_pkt(cfg, fps);
     xua_in_stream_restart(&d->in, in_fmt, fps);
 
-    if (cfg->usb.uac1)
-    {
-        /* No stream start events in UAC1: streams are always "active" */
-        d->out_active = cfg->usb.chans_out > 0;
-        d->in_active = cfg->usb.chans_in > 0;
-    }
 }
 
 /* ======================================================================

@@ -73,12 +73,15 @@ static inline bool xua_ep0_is_hs(const xua_ep0_t *ep0)
 #define XUA_REQ_ENTITY(sp)      ((sp)->wIndex >> 8)
 
 /**
- * Device descriptors for both modes of operation. The run-time device is used
- * normally; the DFU-mode device once lib_dfu reports DFU mode is active.
+ * Devices presented by Endpoint 0. The run-time device is used normally;
+ * runtime_fs (if set) instead when enumerated at full-speed, e.g. a UAC1
+ * fallback for a UAC2 device; the DFU-mode device once lib_dfu reports DFU
+ * mode is active.
  */
 typedef struct
 {
     const xua_usb_device_config_t *runtime;
+    const xua_usb_device_config_t *runtime_fs;  /**< NULL: use runtime at full-speed too */
     const xua_usb_device_config_t *dfu_mode;    /**< NULL if no DFU */
     unsigned dfu_interface;                     /**< lib_dfu client interface (0 if none) */
 } xua_ep0_config_t;

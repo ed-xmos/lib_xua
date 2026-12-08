@@ -88,7 +88,7 @@ typedef struct
     xua_sync_mode_t sync_mode;
     xua_feedback_source_t feedback_source;  /**< Async mode only */
     bool     high_speed;            /**< Device supports USB high-speed */
-    bool     uac1;                  /**< Audio class 1.0 (always full-speed, no stream start events) */
+    bool     uac1;                  /**< Audio class 1.0 only (full-speed only) */
 
     /* Buffering */
     uint8_t  out_prefill_pkts;      /**< OUT packets buffered before playback starts */

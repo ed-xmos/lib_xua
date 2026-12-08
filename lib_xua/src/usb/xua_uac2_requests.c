@@ -4,16 +4,11 @@
  * @file xua_uac2_requests.c
  * @brief Control requests for the UAC2 function: streaming interface
  *        selection, clock source/selector and feature unit (volume/mute).
+ *        The actions themselves are in xua_uac_common.c.
  */
-#include <string.h>
-#include <xcore/hwtimer.h>
 #include "xud_device.h"
 #include "xua_ep0.h"
 #include "xua_uac2_function.h"
-#include "xua_stream_ctl.h"
-#include "xua_volume.h"
-
-void UserAudioStreamState(int inputActive, int outputActive);
 
 /* UAC2 request codes and control selectors */
 #define UAC2_CUR                    (0x01)
@@ -23,75 +18,15 @@ void UserAudioStreamState(int inputActive, int outputActive);
 #define UAC2_CX_CLOCK_SELECTOR      (0x01)
 #define UAC2_FU_MUTE                (0x01)
 #define UAC2_FU_VOLUME              (0x02)
-#define UAC2_FORMAT_TYPE_I_PCM      (0x01)
-
-/* Time for feedback to settle after a rate change before completing the request */
-#define FEEDBACK_SETTLE_TICKS_HS    (2000000)   /* 20ms */
-#define FEEDBACK_SETTLE_TICKS_FS    (20000000)  /* 200ms */
 
 static inline void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 static inline void put32(uint8_t *p, uint32_t v) { put16(p, (uint16_t)v); put16(p + 2, (uint16_t)(v >> 16)); }
 static inline uint32_t get32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
 
-/* ------------------------------------------------------------ helpers */
-
-static void stream_ctl(xua_uac2_function_t *f, unsigned cmd, const uint32_t *args, unsigned n)
-{
-    if (f->c_stream_ctl)
-    {
-        xua_stream_ctl_send(f->c_stream_ctl, cmd, args, n);
-    }
-}
-
-static void notify_user_stream_state(const xua_uac2_function_t *f)
-{
-    UserAudioStreamState(f->alt_in > 0, f->alt_out > 0);
-}
-
-/* Host selected an alternate setting on one of our streaming interfaces */
-static void set_stream_alt(xua_uac2_function_t *f, bool is_out, uint8_t alt)
-{
-    const xua_uac2_dir_config_t *dir = is_out ? &f->cfg->out : &f->cfg->in;
-    uint8_t *cur = is_out ? &f->alt_out : &f->alt_in;
-
-    if (alt > dir->n_formats || alt == *cur)
-    {
-        return;
-    }
-    *cur = alt;
-
-    if (alt)
-    {
-        const xua_uac2_format_t *fmt = &dir->formats[alt - 1];
-        const uint32_t args[4] = {UAC2_FORMAT_TYPE_I_PCM, dir->chans, fmt->subslot_bytes, fmt->resolution_bits};
-        stream_ctl(f, is_out ? XUA_STREAM_CTL_OUTPUT_START : XUA_STREAM_CTL_INPUT_START, args, 4);
-    }
-    else
-    {
-        stream_ctl(f, is_out ? XUA_STREAM_CTL_OUTPUT_STOP : XUA_STREAM_CTL_INPUT_STOP, 0, 0);
-    }
-    notify_user_stream_state(f);
-}
-
 static bool rate_supported(const xua_uac2_function_t *f, uint32_t rate)
 {
-    const uint32_t max = f->high_speed ? f->cfg->max_rate : f->cfg->max_rate_fs;
+    const uint32_t max = f->st.high_speed ? f->cfg->max_rate : f->cfg->max_rate_fs;
     return rate >= f->cfg->min_rate && rate <= max;
-}
-
-static void set_sample_rate(xua_uac2_function_t *f, uint32_t rate)
-{
-    if (rate == f->sample_rate || !rate_supported(f, rate))
-    {
-        return;
-    }
-    f->sample_rate = rate;
-    stream_ctl(f, XUA_STREAM_CTL_SET_SAMPLE_FREQ, &rate, 1);     /* Returns once clocks are stable */
-
-    /* Let the feedback settle before the host starts streaming */
-    hwtimer_t t = hwtimer_alloc();
-    hwtimer_delay(t, f->high_speed ? FEEDBACK_SETTLE_TICKS_HS : FEEDBACK_SETTLE_TICKS_FS);
-    hwtimer_free(t);
 }
 
 /* Supported rates as a UAC2 RANGE block: low rates, then 44.1k/48k families */
@@ -118,26 +53,6 @@ static unsigned rate_ranges(const xua_uac2_function_t *f, uint8_t *buf)
     return (unsigned)(p - buf);
 }
 
-/* Recompute the linear multipliers after a volume/mute change */
-static void update_volume(xua_uac2_function_t *f, bool is_out, unsigned chan)
-{
-    const xua_uac2_dir_config_t *dir = is_out ? &f->cfg->out : &f->cfg->in;
-    const int16_t *vols = is_out ? f->vols_out : f->vols_in;
-    const uint8_t *mutes = is_out ? f->mutes_out : f->mutes_in;
-    volatile uint32_t *mult = is_out ? f->vol_out : f->vol_in;
-
-    if (mult == 0)
-    {
-        return;
-    }
-    const unsigned first = chan ? chan : 1;              /* Master (0) affects all channels */
-    const unsigned last = chan ? chan : dir->chans;
-    for (unsigned ch = first; ch <= last; ch++)
-    {
-        mult[ch - 1] = xua_volume_mult(vols[0], vols[ch], mutes[0], mutes[ch]);
-    }
-}
-
 /* ------------------------------------------------------------ entities */
 
 static int clock_source_request(xua_uac2_function_t *f, xua_ep0_t *ep0, const USB_SetupPacket_t *sp)
@@ -155,13 +70,13 @@ static int clock_source_request(xua_uac2_function_t *f, xua_ep0_t *ep0, const US
             {
                 return r;
             }
-            if (len == 4)
+            if (len == 4 && rate_supported(f, get32(buf)))
             {
-                set_sample_rate(f, get32(buf));
+                xua_uac_set_sample_rate(&f->st, get32(buf));
             }
             return xua_ep0_ack(ep0);
         }
-        put32(buf, f->sample_rate);
+        put32(buf, f->st.sample_rate);
         return xua_ep0_send(ep0, buf, 4, sp->wLength);
     }
     if (sp->bRequest == UAC2_CUR && cs == UAC2_CS_CLOCK_VALID && XUA_REQ_DIR_IN(sp))
@@ -176,9 +91,8 @@ static int clock_source_request(xua_uac2_function_t *f, xua_ep0_t *ep0, const US
     return XUA_REQ_NOT_HANDLED;
 }
 
-static int clock_selector_request(xua_uac2_function_t *f, xua_ep0_t *ep0, const USB_SetupPacket_t *sp)
+static int clock_selector_request(xua_ep0_t *ep0, const USB_SetupPacket_t *sp)
 {
-    (void)f;
     uint8_t buf[4] XUA_USB_ALIGNED;
     unsigned len;
 
@@ -201,9 +115,9 @@ static int clock_selector_request(xua_uac2_function_t *f, xua_ep0_t *ep0, const 
 
 static int feature_unit_request(xua_uac2_function_t *f, xua_ep0_t *ep0, const USB_SetupPacket_t *sp, bool is_out)
 {
-    const xua_uac2_dir_config_t *dir = is_out ? &f->cfg->out : &f->cfg->in;
-    int16_t *vols = is_out ? f->vols_out : f->vols_in;
-    uint8_t *mutes = is_out ? f->mutes_out : f->mutes_in;
+    const xua_uac_dir_config_t *dir = is_out ? &f->cfg->out : &f->cfg->in;
+    const int16_t *vols = is_out ? f->st.vols_out : f->st.vols_in;
+    const uint8_t *mutes = is_out ? f->st.mutes_out : f->st.mutes_in;
     const unsigned cs = sp->wValue >> 8;
     const unsigned ch = sp->wValue & 0xff;
     uint8_t buf[8] XUA_USB_ALIGNED;
@@ -245,13 +159,12 @@ static int feature_unit_request(xua_uac2_function_t *f, xua_ep0_t *ep0, const US
     }
     if (cs == UAC2_FU_VOLUME && len >= 2)
     {
-        vols[ch] = (int16_t)(buf[0] | (buf[1] << 8));
+        xua_uac_set_volume(&f->st, is_out, ch, (int16_t)(buf[0] | (buf[1] << 8)));
     }
     else if (cs == UAC2_FU_MUTE && len >= 1)
     {
-        mutes[ch] = buf[0];
+        xua_uac_set_mute(&f->st, is_out, ch, buf[0] != 0);
     }
-    update_volume(f, is_out, ch);
     return xua_ep0_ack(ep0);
 }
 
@@ -269,11 +182,11 @@ XUA_FN_REQUEST int xua_uac2_request(xua_usb_function_t *fn, struct xua_ep0 *ep0,
     {
         if (intf == f->if_out)
         {
-            set_stream_alt(f, true, (uint8_t)sp->wValue);
+            xua_uac_set_stream_alt(&f->st, true, (uint8_t)sp->wValue);
         }
         else if (intf == f->if_in)
         {
-            set_stream_alt(f, false, (uint8_t)sp->wValue);
+            xua_uac_set_stream_alt(&f->st, false, (uint8_t)sp->wValue);
         }
         return XUA_REQ_NOT_HANDLED;
     }
@@ -289,7 +202,7 @@ XUA_FN_REQUEST int xua_uac2_request(xua_usb_function_t *fn, struct xua_ep0 *ep0,
     switch (XUA_REQ_ENTITY(sp))
     {
         case XUA_UAC2_ID_CLKSRC_INT: return clock_source_request(f, ep0, sp);
-        case XUA_UAC2_ID_CLKSEL:     return clock_selector_request(f, ep0, sp);
+        case XUA_UAC2_ID_CLKSEL:     return clock_selector_request(ep0, sp);
         case XUA_UAC2_ID_FU_OUT:     return feature_unit_request(f, ep0, sp, true);
         case XUA_UAC2_ID_FU_IN:      return feature_unit_request(f, ep0, sp, false);
         default:                     return XUA_REQ_NOT_HANDLED;
@@ -299,9 +212,5 @@ XUA_FN_REQUEST int xua_uac2_request(xua_usb_function_t *fn, struct xua_ep0 *ep0,
 XUA_FN_BUS_RESET void xua_uac2_bus_reset(xua_usb_function_t *fn, bool high_speed)
 {
     xua_uac2_function_t *f = (xua_uac2_function_t *)fn;
-    f->high_speed = high_speed;
-
-    /* A reset deselects all alternate settings: stop any running streams */
-    set_stream_alt(f, true, 0);
-    set_stream_alt(f, false, 0);
+    xua_uac_bus_reset(&f->st, high_speed);
 }

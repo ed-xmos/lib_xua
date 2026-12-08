@@ -18,6 +18,8 @@
 # afterwards.
 #
 # RATES="44100 48000" limits the rates tested.
+# FORMATS="S32_LE" sets the playback formats tested.
+# DEV=plughw:1,0 overrides the ALSA device (e.g. to convert to 3-byte UAC1 formats).
 # ACTIVE=n: only the first n channels reach real audio hardware (e.g. a
 # 10-channel USB device on a stereo codec). Each other USB channel then
 # carries a different tone, so channel misordering shows up in the loopback
@@ -38,7 +40,7 @@ if [ $LOOPBACK = 1 ]; then
     done
     $PY -I -c 'import numpy' 2>/dev/null || { echo "--loopback needs numpy (set PYTHON=...)"; exit 2; }
 fi
-DEV=hw:${CARD},0
+DEV=${DEV:-hw:${CARD},0}
 SECS=3
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"; [ -n "${RP:-}" ] && kill $RP 2>/dev/null' EXIT
@@ -62,7 +64,7 @@ synth_args() {
 }
 
 printf "%-8s %7s  %-6s %-6s %s\n" format rate play rec capture
-for fmt in S32_LE S16_LE; do
+for fmt in ${FORMATS:-S32_LE S16_LE}; do
     for rate in ${RATES:-44100 48000 88200 96000 176400 192000}; do
         sox -n -r $rate -b 32 -c $CHANS "$WORK/tone.wav" synth $SECS $(synth_args) vol 0.5 2>/dev/null
         timeout $((SECS + 10)) arecord -q -D $DEV -f S32_LE -c $CHANS -r $rate -d $SECS "$WORK/rec.wav" 2>"$WORK/arec.log" &
