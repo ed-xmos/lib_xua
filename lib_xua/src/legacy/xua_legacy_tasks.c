@@ -20,6 +20,9 @@
 #include "xud.h"
 #include "xua_legacy_tasks.h"
 
+/* Only used by the stock main.xc: not needed when the application has its own */
+#ifndef EXCLUDE_USB_AUDIO_MAIN
+
 /* ---------------------------------------------------------------- USB tile */
 
 #if XUA_USB_EN
@@ -129,3 +132,5 @@ void xua_legacy_audiohub(chanend c_audio)
 
     xua_audiohub_task(xua_config_get(), &res, c_audio);
 }
+
+#endif /* EXCLUDE_USB_AUDIO_MAIN */

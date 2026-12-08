@@ -17,6 +17,8 @@
 # to release it for the duration of the test (pw-reserve) and gets it back
 # afterwards.
 #
+# RATES="44100 48000" limits the rates tested.
+#
 # Needs: alsa-utils, sox, python3 (and pw-reserve if PipeWire is running).
 set -u
 CARD=${1:-1}
@@ -58,7 +60,7 @@ EOF
 
 printf "%-8s %7s  %-6s %-6s %s\n" format rate play rec capture
 for fmt in S32_LE S16_LE; do
-    for rate in 44100 48000 88200 96000 176400 192000; do
+    for rate in ${RATES:-44100 48000 88200 96000 176400 192000}; do
         vol=0.5
         sox -n -r $rate -b 32 -c $CHANS "$WORK/tone.wav" synth $SECS sine 997 vol $vol 2>/dev/null
         timeout $((SECS + 10)) arecord -q -D $DEV -f S32_LE -c $CHANS -r $rate -d $SECS "$WORK/rec.wav" 2>"$WORK/arec.log" &

@@ -13,6 +13,9 @@
 #include "xua_dfu_function.h"
 #include "xua_legacy_tasks.h"
 
+/* Only used by the stock main.xc: not needed when the application has its own */
+#ifndef EXCLUDE_USB_AUDIO_MAIN
+
 #if (AUDIO_CLASS != 2)
 #error "Only USB Audio Class 2.0 is supported by this version of lib_xua"
 #endif
@@ -178,3 +181,5 @@ void xua_legacy_endpoint0(chanend c_ep0_out, chanend c_ep0_in, chanend c_aud_ctl
 
     xua_ep0_task(&ep0_cfg, c_ep0_out, c_ep0_in);
 }
+
+#endif /* EXCLUDE_USB_AUDIO_MAIN */
