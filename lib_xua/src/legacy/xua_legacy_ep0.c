@@ -5,7 +5,7 @@
  * @brief Builds the USB device (UAC2 audio + DFU) from xua_conf.h defines
  *        and runs Endpoint 0. The only place USB descriptor defines are read.
  */
-#include <stdio.h>
+#include <string.h>
 #include "xua.h"
 #include "packet_sizes.h"
 #include "xua_ep0.h"
@@ -42,7 +42,16 @@ static void fill_channel_names(xua_uac2_dir_config_t *dir)
 {
     for (unsigned i = 0; i < dir->chans && i < XUA_UAC2_MAX_CHANS; i++)
     {
-        snprintf(chan_name_storage[i], sizeof(chan_name_storage[i]), "Analogue %u", i + 1);
+        char *p = chan_name_storage[i];
+        const unsigned n = i + 1;
+        strcpy(p, "Analogue ");
+        p += strlen(p);
+        if (n >= 10)
+        {
+            *p++ = (char)('0' + n / 10);
+        }
+        *p++ = (char)('0' + n % 10);
+        *p = '\0';
         dir->channel_names[i] = chan_name_storage[i];
     }
 }
