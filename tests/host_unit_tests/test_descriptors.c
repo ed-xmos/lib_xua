@@ -56,7 +56,7 @@ static xua_usb_function_t *const fns[] = {&audio.fn, &dfu.fn};
 static const xua_usb_device_config_t dev_2AMi2o2 = {
     .vid = 0x20B1, .pid = 0x0018, .bcd_device = 0x0920,
     .manufacturer = "XMOS", .product = "XMOS xCORE (UAC2.0)", .serial = "",
-    .self_powered = false, .max_power_ma = 500, .bos = true,
+    .self_powered = false, .max_power_ma = 500, .misc_class = true, .msos_vendor_code = 0x20,
     .functions = fns, .n_functions = 2,
 };
 
@@ -145,7 +145,7 @@ static void compare_blobs(const uint8_t *ref, unsigned ref_len,
 static void build_2AMi2o2(bool hs, uint8_t *buf, uint16_t cap, xua_usb_descriptors_t *d)
 {
     xua_uac2_function_init(&audio, &uac2_cfg_2AMi2o2, 0, 0, 0);
-    xua_dfu_function_init(&dfu, "XMOS DFU", 0, 0);
+    xua_dfu_function_init(&dfu, "XMOS DFU", "{89C14132-D389-4FF7-944E-2E33379BB59D}", 0, 0, false);
     CHECK(xua_usb_build_descriptors(&dev_2AMi2o2, hs, buf, cap, d));
 }
 
@@ -224,7 +224,7 @@ static void test_composite_extension(void)
 
     xua_usb_descriptors_t d;
     xua_uac2_function_init(&audio, &uac2_cfg_2AMi2o2, 0, 0, 0);
-    xua_dfu_function_init(&dfu, "XMOS DFU", 0, 0);
+    xua_dfu_function_init(&dfu, "XMOS DFU", "{89C14132-D389-4FF7-944E-2E33379BB59D}", 0, 0, false);
     CHECK(xua_usb_build_descriptors(&dev, true, buf, sizeof(buf), &d));
 
     CHECK_EQ(d.config[4], 5);                                   /* bNumInterfaces */
@@ -239,12 +239,52 @@ static void test_overflow_detected(void)
     uint8_t buf[64];
     xua_usb_descriptors_t d;
     xua_uac2_function_init(&audio, &uac2_cfg_2AMi2o2, 0, 0, 0);
-    xua_dfu_function_init(&dfu, "XMOS DFU", 0, 0);
+    xua_dfu_function_init(&dfu, "XMOS DFU", "{89C14132-D389-4FF7-944E-2E33379BB59D}", 0, 0, false);
     CHECK(!xua_usb_build_descriptors(&dev_2AMi2o2, true, buf, sizeof(buf), &d));
+}
+
+static void test_msos(void)
+{
+    static uint8_t buf[1024];
+    xua_usb_descriptors_t d;
+    build_2AMi2o2(true, buf, sizeof(buf), &d);
+
+    /* Composite: set header + config subset + one function subset (DFU, interface 3) */
+    CHECK_EQ(d.msos_len, 10 + 8 + 8 + 20 + 132);
+    CHECK_EQ(d.msos[8] | (d.msos[9] << 8), d.msos_len);
+    CHECK_EQ(d.msos[10 + 2], 0x01);                     /* Config subset */
+    CHECK_EQ(d.msos[18 + 2], 0x02);                     /* Function subset */
+    CHECK_EQ(d.msos[18 + 4], 3);                        /* bFirstInterface = DFU */
+    CHECK(memcmp(&d.msos[26 + 4], "WINUSB\0\0", 8) == 0);
+    CHECK_EQ(d.msos[46 + 4], 7);                        /* REG_MULTI_SZ */
+    CHECK_EQ(d.msos[46 + 8], 'D');
+    CHECK_EQ(d.msos[46 + 50], 80);                      /* wPropertyDataLength */
+    CHECK_EQ(d.msos[46 + 52], (int)'{');
+    CHECK_EQ(d.msos[46 + 52 + 2 * 37], (int)'}');
+
+    CHECK_EQ(d.bos_len, 33);
+    CHECK_EQ(d.bos[5 + 24] | (d.bos[5 + 25] << 8), d.msos_len);
+    CHECK_EQ(d.bos[5 + 26], 0x20);
+    CHECK_EQ(d.device[2], 0x01);                        /* bcdUSB 2.01 */
+    CHECK_EQ(d.device[3], 0x02);
+
+    /* DFU mode: single interface -> simple (no subsets) form, class 0 */
+    static xua_dfu_function_t dfu_mode;
+    static xua_usb_function_t *const fns_dfu[] = {&dfu_mode.fn};
+    xua_dfu_function_init(&dfu_mode, "XMOS DFU", "{89C14132-D389-4FF7-944E-2E33379BB59D}", 0, 0, true);
+    xua_usb_device_config_t dev = dev_2AMi2o2;
+    dev.functions = fns_dfu;
+    dev.n_functions = 1;
+    dev.misc_class = false;
+    CHECK(xua_usb_build_descriptors(&dev, true, buf, sizeof(buf), &d));
+    CHECK_EQ(d.msos_len, 10 + 20 + 132);
+    CHECK_EQ(d.device[4], 0);
+    CHECK_EQ(d.config[9 + 7], 0x02);                    /* DFU-mode protocol */
 }
 
 void run_descriptor_tests(void)
 {
+    RUN(test_msos);
     RUN(test_matches_original_xc_descriptors);
     RUN(test_full_speed_variant);
     RUN(test_composite_extension);

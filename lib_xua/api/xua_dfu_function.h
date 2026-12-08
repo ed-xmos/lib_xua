@@ -28,12 +28,17 @@ typedef struct
     uint16_t transfer_size;
     unsigned c_stream_ctl;          /**< To stop audio before DFU (0 if none) */
     unsigned dfu_interface;         /**< lib_dfu client interface (XC interface passed as resource) */
+    bool     dfu_mode;              /**< Describe as the DFU-mode (not run-time) interface */
     uint8_t  interface;             /**< Allocated by describe() */
     bool     audio_stopped;
 } xua_dfu_function_t;
 
-void xua_dfu_function_init(xua_dfu_function_t *f, const char *name,
-                           unsigned c_stream_ctl, unsigned dfu_interface);
+/**
+ * @param winusb_guid  DeviceInterfaceGUID so Windows binds WinUSB (NULL for none)
+ * @param dfu_mode     true for the instance used once the device has entered DFU mode
+ */
+void xua_dfu_function_init(xua_dfu_function_t *f, const char *name, const char *winusb_guid,
+                           unsigned c_stream_ctl, unsigned dfu_interface, bool dfu_mode);
 
 #endif /* !__XC__ */
 

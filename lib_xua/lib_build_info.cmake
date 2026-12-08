@@ -8,16 +8,13 @@ set(LIB_INCLUDES api
                  src/clocking
                  src/buffer
                  src/legacy
-                 src/core/endpoint0
+                 src/usb
                  src/dfu
                  src/core/user
                  src/core/user/audiostream
                  src/core/user/audiohw
-                 src/core/user/hid
                  src/core/user/hostactive
-                 src/core/user/suspend
-                 src/hid
-                 src/midi)
+                 src/core/user/suspend)
 
 set(LIB_OPTIONAL_HEADERS    xua_conf.h
                             xua_conf_globals.h
@@ -61,8 +58,12 @@ if(ENABLE_I2S_TIMING_CHECK)
     list(APPEND LIB_COMPILER_FLAGS -D_XUA_ENABLE_I2S_TIMING_CHECK=1)
 endif()
 
-set(LIB_COMPILER_FLAGS_xua_endpoint0.c ${LIB_COMPILER_FLAGS} -Os -mno-dual-issue)
-set(LIB_COMPILER_FLAGS_xua_ep0_uacreqs.xc ${LIB_COMPILER_FLAGS} -Os -mno-dual-issue)
-set(LIB_COMPILER_FLAGS_dbcalc.xc ${LIB_COMPILER_FLAGS} -Os -mno-dual-issue)
+# Control path code: optimise for size
+set(LIB_COMPILER_FLAGS_xua_ep0.c ${LIB_COMPILER_FLAGS} -Os -mno-dual-issue)
+set(LIB_COMPILER_FLAGS_xua_uac2_requests.c ${LIB_COMPILER_FLAGS} -Os -mno-dual-issue)
+set(LIB_COMPILER_FLAGS_xua_uac2_desc.c ${LIB_COMPILER_FLAGS} -Os -mno-dual-issue)
+set(LIB_COMPILER_FLAGS_xua_usb_desc.c ${LIB_COMPILER_FLAGS} -Os -mno-dual-issue)
+set(LIB_COMPILER_FLAGS_xua_usb_device.c ${LIB_COMPILER_FLAGS} -Os -mno-dual-issue)
+set(LIB_COMPILER_FLAGS_xua_volume.c ${LIB_COMPILER_FLAGS} -Os -mno-dual-issue)
 
 XMOS_REGISTER_MODULE()

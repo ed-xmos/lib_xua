@@ -45,13 +45,6 @@ static xua_buffer_mem_t buffer_mem = {
     (volatile uint32_t *)multOut, (volatile uint32_t *)multIn,
 };
 
-extern XUD_BusSpeed_t g_curUsbSpeed;
-
-bool xua_ep0_is_high_speed(void)
-{
-    return g_curUsbSpeed == XUD_SPEED_HS;
-}
-
 void xua_legacy_buffer(chanend c_ep_out, chanend c_ep_in, NULLABLE_RESOURCE(chanend, c_ep_fb),
                        chanend c_sof, chanend c_ep0, chanend c_audio)
 {

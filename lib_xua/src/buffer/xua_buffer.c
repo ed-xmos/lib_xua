@@ -38,8 +38,7 @@
 #include "xua_sample_codec.h"
 #include "xua_feedback.h"
 
-/* Provided by Endpoint 0: true if enumerated at high-speed */
-extern bool xua_ep0_is_high_speed(void);
+#include "xua_ep0.h"    /* xua_ep0_is_high_speed() */
 
 /* Commands from the USB half to the decouple half */
 typedef enum

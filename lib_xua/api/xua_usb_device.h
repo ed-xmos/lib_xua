@@ -68,6 +68,10 @@ struct xua_usb_function
     /** USB bus reset / speed change. May be NULL. */
     XUA_FN_BUS_RESET void (*bus_reset)(xua_usb_function_t *f, bool high_speed);
 
+    /** If set, Windows binds WinUSB to this function's first interface with
+     *  this DeviceInterfaceGUID (via MS OS 2.0 descriptors), e.g. for DFU. */
+    const char *winusb_guid;
+
     /* Filled in by describe() */
     uint8_t first_interface;
     uint8_t n_interfaces;
@@ -84,10 +88,14 @@ typedef struct
     const char *serial;                     /**< NULL or "" for none */
     bool     self_powered;
     uint16_t max_power_ma;
-    bool     bos;                           /**< Device has a BOS descriptor (bcdUSB 2.01) */
+    bool     misc_class;                    /**< Device class EF/02/01 (IAD); else 0/0/0 */
+    uint8_t  msos_vendor_code;              /**< bRequest for MS OS 2.0 descriptor requests */
     xua_usb_function_t *const *functions;
     uint8_t  n_functions;
 } xua_usb_device_config_t;
+
+#define XUA_USB_MAX_MSOS_FUNCTIONS  (4)
+#define XUA_USB_MAX_MSOS_BYTES      (18 + XUA_USB_MAX_MSOS_FUNCTIONS * 160)
 
 /** The complete descriptor set for one bus speed. */
 typedef struct
@@ -97,6 +105,10 @@ typedef struct
     uint16_t config_len;
     const char *strings[XUA_USB_MAX_STRINGS];   /**< [0] = language ID */
     uint8_t  n_strings;
+    uint8_t  bos[33];                           /**< BOS with MS OS 2.0 platform capability */
+    uint16_t bos_len;                           /**< 0 if no function needs WinUSB */
+    uint8_t  msos[XUA_USB_MAX_MSOS_BYTES];      /**< MS OS 2.0 descriptor set */
+    uint16_t msos_len;
 } xua_usb_descriptors_t;
 
 /**

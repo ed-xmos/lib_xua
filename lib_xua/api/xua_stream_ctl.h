@@ -26,4 +26,20 @@
 /** Special "sample rate" meaning: stop audio, the device is entering DFU. */
 #define XUA_AUDIO_STOP_FOR_DFU              (0x12345678)
 
+#if !defined(__XC__) && !defined(__ASSEMBLER__)
+#include <stdint.h>
+#include <xcore/chanend.h>
+
+/** Send a stream control command and wait until the audio path has applied it. */
+static inline void xua_stream_ctl_send(chanend_t c, unsigned cmd, const uint32_t *args, unsigned n_args)
+{
+    chanend_out_control_token(c, (uint8_t)cmd);
+    for (unsigned i = 0; i < n_args; i++)
+    {
+        chanend_out_word(c, args[i]);
+    }
+    chanend_check_end_token(c);
+}
+#endif
+
 #endif /* XUA_STREAM_CTL_H */

@@ -7,7 +7,7 @@
  * This file is only the system topology: which task runs on which tile and
  * which channels connect them. All of the work happens in C:
  *
- *   USB tile:    XUD_Main | XUA_Endpoint0 | xua_buffer_task (1 or 2 threads)
+ *   USB tile:    XUD_Main | xua_ep0_task | xua_buffer_task (1 or 2 threads)
  *   Audio tile:  xua_audiohub_task
  *
  * Multi-tile topology has to be expressed in XC; applications that do not
@@ -24,7 +24,6 @@
 #endif
 
 #include "xud_device.h"
-#include "xua_endpoint0.h"
 #include "xua_legacy_tasks.h"
 #if (XUA_DFU_EN == 1)
 #include "dfu_usb_server.h"
@@ -139,7 +138,7 @@ int main()
 #endif
                               c_sof, c_aud_ctl, c_audio);
 
-            XUA_Endpoint0(c_xud_out[0], c_xud_in[0], c_aud_ctl, null, null, dfuInterface VENDOR_REQUESTS_PARAMS_);
+            xua_legacy_endpoint0(c_xud_out[0], c_xud_in[0], c_aud_ctl, dfuInterface);
         }
 
 #if (XUA_DFU_EN == 1) && (XUA_XUD_TILE_NUM != 0)

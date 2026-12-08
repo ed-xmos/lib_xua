@@ -27,15 +27,17 @@
 
 #ifndef __ASSEMBLER__
     #include "xua_audiohub.h"
-    #include "xua_endpoint0.h"
     #include "xua_buffer.h"
-    #include "xua_mixer.h"   /* Mixer control IDs - still used by Endpoint 0 */
 #endif
 
 #ifndef __ASSEMBLER__
     #include "xua_config.h"
     #include "xua_audio_if.h"
     #include "xua_stream_ctl.h"
+    #include "xua_usb_device.h"
+    #include "xua_ep0.h"
+    #include "xua_uac2_function.h"
+    #include "xua_dfu_function.h"
 #endif
 
 #endif
