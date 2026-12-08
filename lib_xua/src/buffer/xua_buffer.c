@@ -365,8 +365,7 @@ static void usb_on_sof(usb_state_t *s)
             uint32_t count, time;
             const uint32_t now = get_reference_time();
             read_frame(&count, &time);
-            updated = xua_feedback_on_sof_frames(&s->fb,
-                        xua_feedback_frame_pos(count, time, now, s->sample_rate));
+            updated = xua_feedback_on_sof_frames(&s->fb, xua_feedback_frame_pos(&s->fb, count, time, now));
         }
         if (updated)
         {

@@ -34,6 +34,7 @@ typedef struct
     bool     have_last;     /**< last_ts is valid */
     uint16_t last_ts;
     uint64_t last_pos;      /**< Frame position (Q16) at the start of the window */
+    uint64_t frames_per_tick_q48;   /**< sample_rate / 100MHz in Q48 (avoids a divide per SOF) */
     uint32_t sof_count;
     uint64_t accum;
     uint64_t remainder;
@@ -67,8 +68,9 @@ bool xua_feedback_on_sof_frames(xua_feedback_t *fb, uint64_t frame_pos_q16);
  * Interpolated frame position in 16.16 at time @p now, given that frame
  * number @p count was exchanged at @p count_time (100MHz reference timer).
  * The fraction is clamped to 2 frames so a stalled client cannot run away.
+ * Multiply only (no division): cheap enough to run every SOF.
  */
-uint64_t xua_feedback_frame_pos(uint32_t count, uint32_t count_time, uint32_t now, uint32_t sample_rate);
+uint64_t xua_feedback_frame_pos(const xua_feedback_t *fb, uint32_t count, uint32_t count_time, uint32_t now);
 
 /** Current rate as 16.16 samples per (micro)frame. */
 static inline uint32_t xua_feedback_speed(const xua_feedback_t *fb) { return fb->speed; }

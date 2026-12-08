@@ -145,7 +145,7 @@ static double simulate_frames(uint32_t fs, double fs_actual, double jitter_ticks
             next_frame += frame_ticks;
         }
         t = next_sof;
-        uint64_t pos = xua_feedback_frame_pos(count, count_time, (uint32_t)(uint64_t)t, fs);
+        uint64_t pos = xua_feedback_frame_pos(&fb, count, count_time, (uint32_t)(uint64_t)t);
         got += xua_feedback_on_sof_frames(&fb, pos);
     }
     return xua_feedback_speed(&fb) / 65536.0;
@@ -169,14 +169,26 @@ static void test_frame_timing_stalled_client(void)
     for (int i = 0; i < XUA_FEEDBACK_SOF_PERIOD * 4; i++)
     {
         now += 12500;
-        xua_feedback_on_sof_frames(&fb, xua_feedback_frame_pos(1000, 0xFFFF0000u, now, 48000));
+        xua_feedback_on_sof_frames(&fb, xua_feedback_frame_pos(&fb, 1000, 0xFFFF0000u, now));
     }
     CHECK_EQ(xua_feedback_speed(&fb), 6u << 16); /* Nominal kept */
     CHECK(fb.rejected >= 3);
 }
 
+static void test_frame_pos_interpolation(void)
+{
+    xua_feedback_t fb;
+    xua_feedback_reset(&fb, 48000, 0, true);
+    /* Half a frame after frame 10 (1041.67 ticks) */
+    const uint64_t pos = xua_feedback_frame_pos(&fb, 10, 5000, 5000 + 1042);
+    CHECK(pos > (10u << 16) + 32700 && pos < (10u << 16) + 32800);
+    /* Clamped to 2 frames when the client stalls */
+    CHECK_EQ(xua_feedback_frame_pos(&fb, 10, 0, 1000000), (12u << 16));
+}
+
 void run_feedback_tests3(void)
 {
+    RUN(test_frame_pos_interpolation);
     RUN(test_frame_timing_feedback);
     RUN(test_frame_timing_stalled_client);
 }

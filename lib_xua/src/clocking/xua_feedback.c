@@ -20,6 +20,7 @@ void xua_feedback_reset(xua_feedback_t *fb, uint32_t sample_rate, uint32_t mclk_
     fb->remainder = 0;
     fb->speed = xua_feedback_nominal(sample_rate, high_speed);
     fb->rejected = 0;
+    fb->frames_per_tick_q48 = ((uint64_t)sample_rate << 48) / 100000000u;
 }
 
 bool xua_feedback_on_sof(xua_feedback_t *fb, uint16_t mclk_ts)
@@ -89,11 +90,16 @@ static bool feedback_plausible(xua_feedback_t *fb, uint32_t speed)
     return true;
 }
 
-uint64_t xua_feedback_frame_pos(uint32_t count, uint32_t count_time, uint32_t now, uint32_t sample_rate)
+uint64_t xua_feedback_frame_pos(const xua_feedback_t *fb, uint32_t count, uint32_t count_time, uint32_t now)
 {
-    /* frac = dt * fs / 100MHz, in Q16 */
-    const uint32_t dt = now - count_time;
-    uint64_t frac = (((uint64_t)dt * sample_rate) << 16) / 100000000u;
+    /* frac = dt * fs / 100MHz, in Q16. dt is clamped first so the product
+     * (< 2^16 * 2^41) cannot overflow. */
+    uint32_t dt = now - count_time;
+    if (dt > 0xFFFF)
+    {
+        dt = 0xFFFF;
+    }
+    uint64_t frac = ((uint64_t)dt * fb->frames_per_tick_q48) >> 32;
     if (frac > (2u << 16))
     {
         frac = 2u << 16;
