@@ -26,18 +26,13 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "xua_fptrgroup.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* xcc needs to know which functions a function pointer may call so that it
- * can compute stack sizes. Callbacks in xua_config_t use these groups. */
-#if defined(__xcore__)
-#define XUA_FPTRGROUP(name) __attribute__((fptrgroup(name)))
-#else
-#define XUA_FPTRGROUP(name)
-#endif
+/* Callbacks in xua_config_t use these function pointer groups */
 #define XUA_HW_HOOK         XUA_FPTRGROUP("xua_hw_hook")
 #define XUA_HW_CONFIG_HOOK  XUA_FPTRGROUP("xua_hw_config_hook")
 #define XUA_UBM_HOOK        XUA_FPTRGROUP("xua_ubm_hook")

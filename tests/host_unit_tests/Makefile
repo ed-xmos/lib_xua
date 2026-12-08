@@ -5,8 +5,10 @@ LIB   := ../../lib_xua/src
 SRCS  := $(LIB)/fifo/xua_pkt_fifo.c \
          $(LIB)/stream/xua_stream.c \
          $(LIB)/clocking/xua_feedback.c \
-         main.c test_pkt_fifo.c test_stream.c test_feedback.c test_threaded.c
-INC   := -I. -I$(LIB)/fifo -I$(LIB)/stream -I$(LIB)/clocking
+         $(LIB)/usb/xua_usb_desc.c $(LIB)/usb/xua_usb_device.c \
+         $(LIB)/usb/xua_uac2_desc.c $(LIB)/usb/xua_dfu_desc.c \
+         main.c test_pkt_fifo.c test_stream.c test_feedback.c test_threaded.c test_descriptors.c
+INC   := -I. -I$(LIB)/../api -I$(LIB)/fifo -I$(LIB)/stream -I$(LIB)/clocking
 CFLAGS ?= -O1 -g -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all
 BUILD := build
 
