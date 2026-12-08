@@ -18,11 +18,16 @@
 # afterwards.
 #
 # RATES="44100 48000" limits the rates tested.
+# ACTIVE=n: only the first n channels reach real audio hardware (e.g. a
+# 10-channel USB device on a stereo codec). Each other USB channel then
+# carries a different tone, so channel misordering shows up in the loopback
+# THD+N, and capture channels beyond n must be exactly silent.
 #
 # Needs: alsa-utils, sox, python3 (and pw-reserve if PipeWire is running).
 set -u
 CARD=${1:-1}
 CHANS=${2:-2}
+ACTIVE=${ACTIVE:-$CHANS}
 LOOPBACK=0; [ "${3:-}" = "--loopback" ] && LOOPBACK=1
 HERE=$(cd "$(dirname "$0")" && pwd)
 THDN_LIMIT=-60
@@ -46,23 +51,20 @@ fi
 
 fail=0
 check_wav() {   # file rate -> prints stats, returns non-zero on problem
-    python3 -I - "$1" "$2" "$SECS" <<'EOF'
-import sys, wave, struct
-f, rate, secs = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-w = wave.open(f); n = w.getnframes(); d = w.readframes(n)
-s = struct.unpack('<%di' % (len(d) // 4), d)
-nz = sum(1 for x in s if x != 0)
-ok = w.getframerate() == rate and n == rate * secs and nz > len(s) * 0.9
-print("frames %d nonzero %.1f%% %s" % (n, 100.0 * nz / max(len(s), 1), "OK" if ok else "BAD"))
-sys.exit(0 if ok else 1)
-EOF
+    python3 -I "$HERE/check_wav.py" "$1" "$2" "$SECS" "$ACTIVE"
+}
+
+# One tone per channel: 997 Hz on the active ones, distinct tones elsewhere
+synth_args() {
+    for ((c = 0; c < CHANS; c++)); do
+        if [ $c -lt $ACTIVE ]; then echo -n "sine 997 "; else echo -n "sine $((1500 + 600 * c)) "; fi
+    done
 }
 
 printf "%-8s %7s  %-6s %-6s %s\n" format rate play rec capture
 for fmt in S32_LE S16_LE; do
     for rate in ${RATES:-44100 48000 88200 96000 176400 192000}; do
-        vol=0.5
-        sox -n -r $rate -b 32 -c $CHANS "$WORK/tone.wav" synth $SECS sine 997 vol $vol 2>/dev/null
+        sox -n -r $rate -b 32 -c $CHANS "$WORK/tone.wav" synth $SECS $(synth_args) vol 0.5 2>/dev/null
         timeout $((SECS + 10)) arecord -q -D $DEV -f S32_LE -c $CHANS -r $rate -d $SECS "$WORK/rec.wav" 2>"$WORK/arec.log" &
         AP=$!
         timeout $((SECS + 10)) aplay -q -D $DEV -f $fmt "$WORK/tone.wav" 2>"$WORK/aplay.log"
@@ -72,10 +74,12 @@ for fmt in S32_LE S16_LE; do
         printf "%-8s %7d  %-6s %-6s " $fmt $rate $pe $re
         if [ -f "$WORK/rec.wav" ]; then check_wav "$WORK/rec.wav" $rate || fail=1; else echo "no capture"; fail=1; fi
         if [ $LOOPBACK = 1 ] && [ -f "$WORK/rec.wav" ]; then
-            thdn=$($PY -I "$HERE/thdn.py" "$WORK/rec.wav" 997 | head -1)
-            echo "                            $thdn"
-            v=$(echo "$thdn" | sed -n 's/.*THD+N \(-\?[0-9.]*\) dB.*/\1/p')
-            awk -v v="$v" -v l=$THDN_LIMIT 'BEGIN{exit !(v != "" && v < l)}' || fail=1
+            $PY -I "$HERE/thdn.py" "$WORK/rec.wav" 997 $ACTIVE > "$WORK/thdn.txt"
+            while read -r thdn; do
+                echo "                            $thdn"
+                v=$(echo "$thdn" | sed -n 's/.*THD+N \(-\?[0-9.]*\) dB.*/\1/p')
+                awk -v v="$v" -v l=$THDN_LIMIT 'BEGIN{exit !(v != "" && v < l)}' || fail=1
+            done < "$WORK/thdn.txt"
         fi
         [ "$pe" = 0 ] && [ "$re" = 0 ] || fail=1
         rm -f "$WORK/rec.wav"
@@ -93,7 +97,7 @@ done
 
 echo
 echo "Feedback (host view) during playback:"
-sox -n -r 48000 -b 32 -c $CHANS "$WORK/tone.wav" synth 4 sine 997 vol 0.5 2>/dev/null
+sox -n -r 48000 -b 32 -c $CHANS "$WORK/tone.wav" synth 4 $(synth_args) vol 0.5 2>/dev/null
 timeout 15 aplay -q -D $DEV "$WORK/tone.wav" &
 FP=$!
 sleep 3

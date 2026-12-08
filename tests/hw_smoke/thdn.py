@@ -5,7 +5,7 @@ import sys, wave, numpy as np
 w = wave.open(sys.argv[1]); f0 = float(sys.argv[2]); fs = w.getframerate(); ch = w.getnchannels()
 x = np.frombuffer(w.readframes(w.getnframes()), dtype='<i4').astype(float).reshape(-1, ch) / 2**31
 x = x[fs // 2:]                                   # skip start-up
-for c in range(ch):
+for c in range(min(ch, int(sys.argv[3])) if len(sys.argv) > 3 else ch):
     y = x[:, c] - x[:, c].mean()
     n = len(y); win = np.blackman(n); Y = np.abs(np.fft.rfft(y * win))**2
     f = np.fft.rfftfreq(n, 1 / fs)
