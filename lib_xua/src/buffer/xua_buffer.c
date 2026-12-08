@@ -38,7 +38,6 @@
 #include "xua_sample_codec.h"
 #include "xua_feedback.h"
 
-#include "xua_ep0.h"    /* xua_ep0_is_high_speed() */
 
 /* Optional: print buffer statistics over xSCOPE when streams stop/change */
 #ifndef XUA_DEBUG_STATS
@@ -48,16 +47,22 @@
 #include <stdio.h>
 #endif
 
-/* Glitch counters (cheap, always maintained) */
-static volatile xua_buffer_stats_t g_stats;
-
-void xua_buffer_get_stats(xua_buffer_stats_t *stats, bool reset)
+void xua_buffer_get_stats(xua_buffer_mem_t *mem, xua_buffer_stats_t *stats, bool reset)
 {
-    *stats = g_stats;
+    volatile xua_buffer_status_t *st = &mem->status;
+    stats->out_underflows = st->out_underflows;
+    stats->out_overflows = st->out_overflows;
+    stats->in_underflows = st->in_underflows;
+    stats->in_dropped = st->in_dropped;
     if (reset)
     {
-        memset((void *)&g_stats, 0, sizeof(g_stats));
+        st->out_underflows = st->out_overflows = st->in_underflows = st->in_dropped = 0;
     }
+}
+
+uint32_t xua_buffer_get_speed(const xua_buffer_mem_t *mem)
+{
+    return mem->status.speed;
 }
 
 /* Commands from the USB half to the decouple half */
@@ -85,41 +90,30 @@ typedef struct
     chanend_t c_dec;            /* Link channel, decouple end (two-thread mode) */
     struct usb_state *usb;
     struct dec_state *dec;
+    volatile xua_buffer_status_t *status;   /* Values shared between the halves (in mem) */
 } xua_buffer_ctx_t;
 
-/* Current rate in samples per USB (micro)frame, 16.16. Written by the USB
- * half, read by the decouple half to size IN packets. */
-static volatile uint32_t g_speed;
-
-/* Audio client frame counter and the reference time of the latest frame.
- * Written by the decouple half, read by the USB half (frame-timing feedback). */
-static volatile uint32_t g_frame_count;
-static volatile uint32_t g_frame_time;
-
-static inline void publish_frame(void)
+/* Audio client frame counter and the reference time of the latest frame:
+ * written by the decouple half, read by the USB half (frame-timing feedback). */
+static inline void publish_frame(volatile xua_buffer_status_t *st)
 {
-    g_frame_time = get_reference_time();
+    st->frame_time = get_reference_time();
     __asm__ volatile("" ::: "memory");
-    g_frame_count = g_frame_count + 1;
+    st->frame_count = st->frame_count + 1;
 }
 
 /* Consistent snapshot of (count, time) */
-static inline void read_frame(uint32_t *count, uint32_t *time)
+static inline void read_frame(volatile xua_buffer_status_t *st, uint32_t *count, uint32_t *time)
 {
     uint32_t c;
     do
     {
-        c = g_frame_count;
+        c = st->frame_count;
         __asm__ volatile("" ::: "memory");
-        *time = g_frame_time;
+        *time = st->frame_time;
         __asm__ volatile("" ::: "memory");
-    } while (c != g_frame_count);
+    } while (c != st->frame_count);
     *count = c;
-}
-
-uint32_t xua_buffer_get_speed(void)
-{
-    return g_speed;
 }
 
 static inline uint32_t frames_per_sec(bool hs)
@@ -163,7 +157,7 @@ static inline uint16_t port_timestamp(port_t p)
 
 static void publish_speed(usb_state_t *s)
 {
-    g_speed = xua_feedback_speed(&s->fb);
+    s->ctx->status->speed = xua_feedback_speed(&s->fb);
     s->fb_len = xua_feedback_encode(&s->fb, (uint8_t *)s->fb_buf);
 }
 
@@ -179,7 +173,7 @@ static void out_arm(usb_state_t *s)
     uint8_t *p = xua_pkt_fifo_write_begin(&s->ctx->out_fifo);
     if (!p && s->out_armed)
     {
-        g_stats.out_overflows++;
+        s->ctx->status->out_overflows++;
     }
     s->out_armed = (p != 0);
     if (p)
@@ -239,7 +233,7 @@ static void in_send_next(usb_state_t *s)
             return;
         }
         s->in_underflow = true;
-        g_stats.in_underflows++;
+        s->ctx->status->in_underflows++;
     }
     in_send_zeros(s);
 }
@@ -322,8 +316,7 @@ static void usb_on_ep0_cmd(usb_state_t *s)
             a0 = chanend_in_word(c_ep0);    /* Channels */
             a1 = chanend_in_word(c_ep0);    /* Subslot bytes */
             const uint32_t res = chanend_in_word(c_ep0);
-
-            const bool hs = xua_ep0_is_high_speed();
+            const bool hs = chanend_in_word(c_ep0) != 0;    /* Bus speed in use */
             if (hs != s->high_speed)
             {
                 s->high_speed = hs;
@@ -363,6 +356,9 @@ static void usb_on_ep0_cmd(usb_state_t *s)
             return;
     }
 
+#if XUA_DEBUG_STATS
+    printf("xua_buffer: ep0 cmd %u, feedback speed %08lx rejected %lu\n", cmd, s->fb.speed, s->fb.rejected);
+#endif
     /* Set before sending: in lite mode the ack can come back synchronously */
     s->pending_ep0_cmd = cmd;
     link_send_cmd(s, dcmd, a0, a1, a2);
@@ -389,7 +385,7 @@ static void usb_on_sof(usb_state_t *s)
         {
             uint32_t count, time;
             const uint32_t now = get_reference_time();
-            read_frame(&count, &time);
+            read_frame(s->ctx->status, &count, &time);
             updated = xua_feedback_on_sof_frames(&s->fb, xua_feedback_frame_pos(&s->fb, count, time, now));
         }
         if (updated)
@@ -517,14 +513,15 @@ static void dec_raise(dec_state_t *d, xua_audio_evt_type_t type, uint32_t a0, ui
 /* Tell the client if "any stream active" changed, otherwise ack straight away */
 static void dec_report_stats(dec_state_t *d)
 {
-    g_stats.out_underflows += d->out.underflow_count;
-    g_stats.in_dropped += d->in.dropped_pkts;
+    volatile xua_buffer_status_t *st = d->ctx->status;
+    st->out_underflows += d->out.underflow_count;
+    st->in_dropped += d->in.dropped_pkts;
     d->out.underflow_count = 0;
     d->in.dropped_pkts = 0;
 #if XUA_DEBUG_STATS
     printf("xua_buffer: out underflow %lu overflow %lu, in underflow %lu dropped %lu\n",
-           g_stats.out_underflows, g_stats.out_overflows, g_stats.in_underflows, g_stats.in_dropped);
-    memset((void *)&g_stats, 0, sizeof(g_stats));
+           st->out_underflows, st->out_overflows, st->in_underflows, st->in_dropped);
+    st->out_underflows = st->out_overflows = st->in_underflows = st->in_dropped = 0;
 #endif
 }
 
@@ -656,7 +653,7 @@ static void dec_put_in_frame(dec_state_t *d, int32_t *frame, unsigned n)
             frame[i] = xua_apply_volume(frame[i], mem->vol_in[i]);
         }
     }
-    xua_in_stream_push_frame(&d->in, frame, g_speed);
+    xua_in_stream_push_frame(&d->in, frame, d->ctx->status->speed);
 }
 
 /* One request from the audio client */
@@ -679,7 +676,7 @@ static void dec_on_client(dec_state_t *d)
     }
 
     (void)chanend_in_word(c_audio);     /* Request */
-    publish_frame();
+    publish_frame(d->ctx->status);
 
     if (d->evt_pending)
     {
@@ -802,13 +799,17 @@ static void lite_thread(xua_buffer_ctx_t *ctx)
 
 void xua_buffer_task(const xua_config_t *cfg, xua_buffer_mem_t *mem, const xua_buffer_conn_t *conn)
 {
-    static xua_buffer_ctx_t ctx;
+    /* All state lives on this (never returning) task's stack or in mem:
+     * no globals, so several buffer instances can coexist */
+    xua_buffer_ctx_t ctx;
 
     memset(&ctx, 0, sizeof(ctx));
     ctx.cfg = cfg;
     ctx.mem = mem;
     ctx.conn = conn;
     ctx.single_thread = cfg->usb.single_thread_buffer;
+    ctx.status = &mem->status;
+    memset((void *)&mem->status, 0, sizeof(mem->status));
 
     xua_pkt_fifo_init(&ctx.out_fifo, mem->out_fifo, mem->out_fifo_words, cfg->usb.max_pkt_bytes_out);
     xua_pkt_fifo_init(&ctx.in_fifo, mem->in_fifo, mem->in_fifo_words, cfg->usb.max_pkt_bytes_in);

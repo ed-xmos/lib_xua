@@ -111,8 +111,10 @@ static void test_rejects_implausible(void)
     CHECK_EQ(xua_feedback_speed(&fb), 6u << 16);
     CHECK(fb.rejected >= 3);
 
-    /* 2% fast is rejected, 0.05% fast is accepted */
+    /* 2% and 0.2% fast are rejected (0.2% is a typical window disturbed by a
+     * restart), 0.05% fast is accepted */
     CHECK(fabs(simulate(48000, 24576000, 24576000 * 1.02, true, 4) - 6.0) < 1e-9);
+    CHECK(fabs(simulate(48000, 24576000, 24576000 * 1.002, true, 4) - 6.0) < 1e-9);
     CHECK(fabs(simulate(48000, 24576000, 24576000 * 1.0005, true, 4) - 6.0 * 1.0005) < 1.0 / 4096);
 }
 

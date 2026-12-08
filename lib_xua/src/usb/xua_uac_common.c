@@ -54,8 +54,9 @@ void xua_uac_set_stream_alt(xua_uac_state_t *st, bool is_out, uint8_t alt)
     if (alt)
     {
         const xua_uac_format_t *fmt = &dir->formats[alt - 1];
-        const uint32_t args[4] = {UAC_FORMAT_PCM, dir->chans, fmt->subslot_bytes, fmt->resolution_bits};
-        stream_ctl(st, is_out ? XUA_STREAM_CTL_OUTPUT_START : XUA_STREAM_CTL_INPUT_START, args, 4);
+        const uint32_t args[5] = {UAC_FORMAT_PCM, dir->chans, fmt->subslot_bytes, fmt->resolution_bits,
+                                  st->high_speed};
+        stream_ctl(st, is_out ? XUA_STREAM_CTL_OUTPUT_START : XUA_STREAM_CTL_INPUT_START, args, 5);
     }
     else
     {

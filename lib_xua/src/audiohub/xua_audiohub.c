@@ -504,7 +504,7 @@ static void run_rate(hub_t *h)
 
 void xua_audiohub_task(const xua_config_t *cfg, const xua_i2s_resources_t *res, chanend_t c_audio)
 {
-    static hub_t hub;
+    hub_t hub;          /* On this never-returning task's stack: no globals */
     hub_t *h = &hub;
 
     memset(h, 0, sizeof(*h));

@@ -9,10 +9,13 @@
  * the audio client) has applied the change.
  *
  *   SET_SAMPLE_FREQ   : word rate (XUA_AUDIO_STOP_FOR_DFU to enter DFU)
- *   STREAM_*_START    : word data_format, word num_chans, word subslot_bytes, word resolution_bits
+ *   STREAM_*_START    : word data_format, word num_chans, word subslot_bytes, word resolution_bits,
+ *                       word high_speed (bus speed in use: 1 = high-speed, 0 = full-speed)
  *   STREAM_*_STOP     : (no arguments)
  *
- * Values are unchanged from previous lib_xua releases.
+ * Command values are unchanged from previous lib_xua releases. Passing the
+ * bus speed with the stream start means the buffer needs no shared state
+ * with Endpoint 0.
  */
 #ifndef XUA_STREAM_CTL_H
 #define XUA_STREAM_CTL_H

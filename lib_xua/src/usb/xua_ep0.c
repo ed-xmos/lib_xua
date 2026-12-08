@@ -18,14 +18,6 @@ void XUA_UserSuspendPowerUp(void);
 #define CONFIG_BUF_BYTES    (1024)
 #define MSOS_DESCRIPTOR_INDEX   (7)     /* wIndex of the MS OS 2.0 descriptor request */
 
-/* Bus speed, readable from other threads (feedback/packet sizing) */
-static volatile XUD_BusSpeed_t g_speed = XUD_SPEED_HS;
-
-bool xua_ep0_is_high_speed(void)
-{
-    return g_speed == XUD_SPEED_HS;
-}
-
 typedef struct
 {
     const xua_ep0_config_t *cfg;
@@ -160,7 +152,6 @@ static void handle_bus_state(ep0_state_t *s)
     if (state == XUD_BUS_RESET)
     {
         s->ep0.speed = XUD_ResetEndpoint(s->ep0.ep_out, &s->ep0.ep_in);
-        g_speed = s->ep0.speed;
         if (s->ep0.configured)
         {
             dfu_usb_clear_configured_state();
@@ -198,7 +189,7 @@ static void handle_bus_state(ep0_state_t *s)
 
 void xua_ep0_task(const xua_ep0_config_t *cfg, chanend c_ep0_out, chanend c_ep0_in)
 {
-    static ep0_state_t s;
+    ep0_state_t s;      /* On this never-returning task's stack: no globals */
     memset(&s, 0, sizeof(s));
     s.cfg = cfg;
     s.ep0.ep_out = XUD_InitEp(c_ep0_out);

@@ -23,8 +23,12 @@ extern "C" {
 /** SOF intervals averaged per feedback update (16ms at HS, 128ms at FS). */
 #define XUA_FEEDBACK_SOF_PERIOD     (128)
 
-/** Measurements further than nominal/DIV from nominal are rejected (1%). */
-#define XUA_FEEDBACK_MAX_DEVIATION_DIV  (100)
+/** Measurements further than nominal/DIV from nominal are rejected (0.1%,
+ *  i.e. 1000 ppm: well beyond real crystal tolerances, but catches windows
+ *  disturbed by clock changes or the audio client restarting). */
+#ifndef XUA_FEEDBACK_MAX_DEVIATION_DIV
+#define XUA_FEEDBACK_MAX_DEVIATION_DIV  (1000)
+#endif
 
 typedef struct
 {

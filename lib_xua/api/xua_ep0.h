@@ -91,10 +91,6 @@ void xua_ep0_task(const xua_ep0_config_t *cfg, chanend c_ep0_out, chanend c_ep0_
 
 #endif /* !__XC__ */
 
-/** True when enumerated at high-speed (safe to call from any thread). */
-#if !defined(__XC__)
-bool xua_ep0_is_high_speed(void);
-#endif
 
 #ifdef __cplusplus
 }

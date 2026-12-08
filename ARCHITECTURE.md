@@ -40,6 +40,24 @@ configuration struct and call the C tasks directly.
   There are no interrupts, no shared-flag polling and no `#if`s in the data
   path: everything that varies is in `xua_config_t`.
 
+## No globals
+
+The C tasks keep no global or static mutable state, so they are re-entrant
+and several instances can run side by side (e.g. two audio functions):
+
+* per-thread state lives on the stack of the (never returning) task;
+* values shared between threads are `volatile` members of a caller-owned
+  instance struct (`xua_buffer_mem_t::status`), each a single word written
+  by exactly one thread; the FIFOs publish one word per side;
+* information that crosses tasks travels in messages - e.g. the USB bus
+  speed is part of the stream start command rather than a global read by
+  the buffer.
+
+Only the legacy define-driven glue (`src/legacy`) keeps file-scope state
+(one configuration per tile, the buffer memory and volume tables used by
+the stock `main.xc`). lib_dfu's mode state and the weak user hooks
+(`UserHostActive()` etc.) are outside this scheme.
+
 * **FIFOs** (`src/fifo/xua_pkt_fifo.c`) are lock-free single-producer /
   single-consumer packet queues. Each side publishes exactly one word. Packets
   never wrap, so XUD can read/write them in place.

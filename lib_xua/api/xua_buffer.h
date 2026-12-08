@@ -36,7 +36,35 @@ extern "C" {
 /* Words for one FIFO holding XUA_BUFFER_FIFO_PKTS packets of max_bytes */
 #define XUA_BUFFER_FIFO_WORDS(max_bytes)  ((XUA_BUFFER_FIFO_PKTS + 2) * (1 + (((max_bytes) + 3) / 4)))
 
-/** Memory used by xua_buffer_task(). Normally declared with XUA_BUFFER_MEM_DECLARE. */
+/** Glitch counters since the last reset. */
+typedef struct
+{
+    uint32_t out_underflows;    /**< OUT FIFO ran dry while streaming (host late / device fast) */
+    uint32_t out_overflows;     /**< OUT FIFO full, host packets dropped */
+    uint32_t in_underflows;     /**< IN FIFO empty, zeros sent to host */
+    uint32_t in_dropped;        /**< IN FIFO full, device packets dropped */
+} xua_buffer_stats_t;
+
+/**
+ * Values shared between the threads of one buffer instance (and readable by
+ * the application). Each is a single word written by exactly one thread.
+ */
+typedef struct
+{
+    volatile uint32_t speed;        /**< Samples per (micro)frame, 16.16 - written by the USB half */
+    volatile uint32_t frame_count;  /**< Frames exchanged with the audio client - decouple half */
+    volatile uint32_t frame_time;   /**< Reference time of the latest frame - decouple half */
+    volatile uint32_t out_underflows;   /* Stats, see xua_buffer_stats_t */
+    volatile uint32_t out_overflows;
+    volatile uint32_t in_underflows;
+    volatile uint32_t in_dropped;
+} xua_buffer_status_t;
+
+/**
+ * State and memory of one buffer instance, owned by the caller (the library
+ * keeps no globals, so several instances can run side by side). Normally
+ * declared with XUA_BUFFER_MEM_DECLARE.
+ */
 typedef struct
 {
     uint32_t *out_fifo;         /**< OUT FIFO storage */
@@ -49,6 +77,7 @@ typedef struct
     int32_t  *frame_in;         /**< One frame device -> host (chans_in) */
     volatile uint32_t *vol_out; /**< Q3.29 multipliers per OUT channel (chans_out), written by EP0 */
     volatile uint32_t *vol_in;  /**< Q3.29 multipliers per IN channel (chans_in), written by EP0 */
+    xua_buffer_status_t status; /**< Shared run-time values (zero initialise) */
 } xua_buffer_mem_t;
 
 /**
@@ -69,10 +98,11 @@ typedef struct
     uint32_t name##_vol_out[(chans_out) + 1];                                               \
     uint32_t name##_vol_in[(chans_in) + 1];                                                 \
     xua_buffer_mem_t name = {                                                               \
-        name##_out_fifo, XUA_BUFFER_FIFO_WORDS(pkt_out),                                    \
-        name##_in_fifo, XUA_BUFFER_FIFO_WORDS(pkt_in),                                      \
-        name##_in_zeros, name##_in_scratch, name##_frame_out, name##_frame_in,              \
-        name##_vol_out, name##_vol_in }
+        .out_fifo = name##_out_fifo, .out_fifo_words = XUA_BUFFER_FIFO_WORDS(pkt_out),      \
+        .in_fifo = name##_in_fifo, .in_fifo_words = XUA_BUFFER_FIFO_WORDS(pkt_in),          \
+        .in_zeros = name##_in_zeros, .in_scratch = name##_in_scratch,                       \
+        .frame_out = name##_frame_out, .frame_in = name##_frame_in,                         \
+        .vol_out = name##_vol_out, .vol_in = name##_vol_in }
 
 /** Endpoint/channel connections for xua_buffer_task(). Unused entries are 0. */
 typedef struct
@@ -92,20 +122,13 @@ typedef struct
  */
 void xua_buffer_task(const xua_config_t *cfg, xua_buffer_mem_t *mem, const xua_buffer_conn_t *conn);
 
-/** Glitch counters since the last reset. */
-typedef struct
-{
-    uint32_t out_underflows;    /**< OUT FIFO ran dry while streaming (host late / device fast) */
-    uint32_t out_overflows;     /**< OUT FIFO full, host packets dropped */
-    uint32_t in_underflows;     /**< IN FIFO empty, zeros sent to host */
-    uint32_t in_dropped;        /**< IN FIFO full, device packets dropped */
-} xua_buffer_stats_t;
+/** Read (and optionally reset) the glitch counters of a buffer instance.
+ *  Counts are updated on stream events. Safe to call from any thread on the tile. */
+void xua_buffer_get_stats(xua_buffer_mem_t *mem, xua_buffer_stats_t *stats, bool reset);
 
-/** Read (and optionally reset) the counters. Counts are updated on stream events. */
-void xua_buffer_get_stats(xua_buffer_stats_t *stats, bool reset);
-
-/** Current USB rate (samples per (micro)frame, 16.16). Thread-safe read. */
-uint32_t xua_buffer_get_speed(void);
+/** Current USB rate (samples per (micro)frame, 16.16) of a buffer instance.
+ *  Safe to call from any thread on the tile. */
+uint32_t xua_buffer_get_speed(const xua_buffer_mem_t *mem);
 
 #ifdef __cplusplus
 }
