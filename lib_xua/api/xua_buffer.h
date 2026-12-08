@@ -22,6 +22,7 @@
 #if !defined(__XC__)   /* C/C++ only */
 
 #include <stdint.h>
+#include <stdbool.h>
 #include <xccompat.h>
 #include "xua_config.h"
 
@@ -90,6 +91,18 @@ typedef struct
  * one if cfg->usb.single_thread_buffer is set.
  */
 void xua_buffer_task(const xua_config_t *cfg, xua_buffer_mem_t *mem, const xua_buffer_conn_t *conn);
+
+/** Glitch counters since the last reset. */
+typedef struct
+{
+    uint32_t out_underflows;    /**< OUT FIFO ran dry while streaming (host late / device fast) */
+    uint32_t out_overflows;     /**< OUT FIFO full, host packets dropped */
+    uint32_t in_underflows;     /**< IN FIFO empty, zeros sent to host */
+    uint32_t in_dropped;        /**< IN FIFO full, device packets dropped */
+} xua_buffer_stats_t;
+
+/** Read (and optionally reset) the counters. Counts are updated on stream events. */
+void xua_buffer_get_stats(xua_buffer_stats_t *stats, bool reset);
 
 /** Current USB rate (samples per (micro)frame, 16.16). Thread-safe read. */
 uint32_t xua_buffer_get_speed(void);

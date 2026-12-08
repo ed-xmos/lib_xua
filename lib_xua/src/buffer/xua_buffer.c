@@ -40,6 +40,26 @@
 
 #include "xua_ep0.h"    /* xua_ep0_is_high_speed() */
 
+/* Optional: print buffer statistics over xSCOPE when streams stop/change */
+#ifndef XUA_DEBUG_STATS
+#define XUA_DEBUG_STATS     (0)
+#endif
+#if XUA_DEBUG_STATS
+#include <stdio.h>
+#endif
+
+/* Glitch counters (cheap, always maintained) */
+static volatile xua_buffer_stats_t g_stats;
+
+void xua_buffer_get_stats(xua_buffer_stats_t *stats, bool reset)
+{
+    *stats = g_stats;
+    if (reset)
+    {
+        memset((void *)&g_stats, 0, sizeof(g_stats));
+    }
+}
+
 /* Commands from the USB half to the decouple half */
 typedef enum
 {
@@ -157,6 +177,10 @@ static void feedback_restart(usb_state_t *s)
 static void out_arm(usb_state_t *s)
 {
     uint8_t *p = xua_pkt_fifo_write_begin(&s->ctx->out_fifo);
+    if (!p && s->out_armed)
+    {
+        g_stats.out_overflows++;
+    }
     s->out_armed = (p != 0);
     if (p)
     {
@@ -215,6 +239,7 @@ static void in_send_next(usb_state_t *s)
             return;
         }
         s->in_underflow = true;
+        g_stats.in_underflows++;
     }
     in_send_zeros(s);
 }
@@ -501,8 +526,22 @@ static void dec_raise(dec_state_t *d, xua_audio_evt_type_t type, uint32_t a0, ui
 }
 
 /* Tell the client if "any stream active" changed, otherwise ack straight away */
+static void dec_report_stats(dec_state_t *d)
+{
+    g_stats.out_underflows += d->out.underflow_count;
+    g_stats.in_dropped += d->in.dropped_pkts;
+    d->out.underflow_count = 0;
+    d->in.dropped_pkts = 0;
+#if XUA_DEBUG_STATS
+    printf("xua_buffer: out underflow %lu overflow %lu, in underflow %lu dropped %lu\n",
+           g_stats.out_underflows, g_stats.out_overflows, g_stats.in_underflows, g_stats.in_dropped);
+    memset((void *)&g_stats, 0, sizeof(g_stats));
+#endif
+}
+
 static void dec_stream_state_changed(dec_state_t *d)
 {
+    dec_report_stats(d);
     const bool any = d->out_active || d->in_active;
     if (any == d->any_active)
     {
@@ -532,6 +571,7 @@ static void dec_on_cmd(dec_state_t *d, dec_cmd_t cmd, uint32_t a0, uint32_t a1, 
     switch (cmd)
     {
         case DEC_CMD_SET_RATE:
+            dec_report_stats(d);
             xua_out_stream_restart(&d->out, d->out.fmt);
             xua_in_stream_restart(&d->in, d->in.fmt, d->in.frames_per_sec);
             if (a0 == XUA_AUDIO_STOP_FOR_DFU)

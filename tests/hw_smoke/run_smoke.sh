@@ -4,7 +4,11 @@
 #
 # Linux host smoke test for a lib_xua UAC2 device.
 #
-#   run_smoke.sh [card] [chans]      e.g.  run_smoke.sh 1 2
+#   run_smoke.sh [card] [chans] [--loopback]     e.g.  run_smoke.sh 1 2 --loopback
+#
+# With --loopback (analog output wired to analog input) each capture is also
+# analysed for THD+N (needs numpy), which catches corrupted/misframed audio
+# that the other checks cannot see.
 #
 # For each rate and playback format: plays a tone and records simultaneously
 # on hw:<card>,0, then checks for ALSA errors, the captured frame count and
@@ -17,6 +21,9 @@
 set -u
 CARD=${1:-1}
 CHANS=${2:-2}
+LOOPBACK=0; [ "${3:-}" = "--loopback" ] && LOOPBACK=1
+HERE=$(cd "$(dirname "$0")" && pwd)
+THDN_LIMIT=-60
 DEV=hw:${CARD},0
 SECS=3
 WORK=$(mktemp -d)
@@ -45,7 +52,8 @@ EOF
 printf "%-8s %7s  %-6s %-6s %s\n" format rate play rec capture
 for fmt in S32_LE S16_LE; do
     for rate in 44100 48000 88200 96000 176400 192000; do
-        sox -n -r $rate -b 32 -c $CHANS "$WORK/tone.wav" synth $SECS sine 997 vol 0.5 2>/dev/null
+        vol=0.5; [ $LOOPBACK = 1 ] && vol=0.1
+        sox -n -r $rate -b 32 -c $CHANS "$WORK/tone.wav" synth $SECS sine 997 vol $vol 2>/dev/null
         timeout $((SECS + 10)) arecord -q -D $DEV -f S32_LE -c $CHANS -r $rate -d $SECS "$WORK/rec.wav" 2>"$WORK/arec.log" &
         AP=$!
         timeout $((SECS + 10)) aplay -q -D $DEV -f $fmt "$WORK/tone.wav" 2>"$WORK/aplay.log"
@@ -54,6 +62,12 @@ for fmt in S32_LE S16_LE; do
         re=$(grep -ci 'err\|xrun\|overrun' "$WORK/arec.log")
         printf "%-8s %7d  %-6s %-6s " $fmt $rate $pe $re
         if [ -f "$WORK/rec.wav" ]; then check_wav "$WORK/rec.wav" $rate || fail=1; else echo "no capture"; fail=1; fi
+        if [ $LOOPBACK = 1 ] && [ -f "$WORK/rec.wav" ]; then
+            thdn=$(python3 -I "$HERE/thdn.py" "$WORK/rec.wav" 997 | head -1)
+            echo "                            $thdn"
+            v=$(echo "$thdn" | sed -n 's/.*THD+N \(-\?[0-9.]*\) dB.*/\1/p')
+            awk -v v="$v" -v l=$THDN_LIMIT 'BEGIN{exit !(v != "" && v < l)}' || fail=1
+        fi
         [ "$pe" = 0 ] && [ "$re" = 0 ] || fail=1
         rm -f "$WORK/rec.wav"
     done

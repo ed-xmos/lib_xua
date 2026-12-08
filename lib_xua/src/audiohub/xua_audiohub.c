@@ -29,6 +29,13 @@
 
 #define MAX_CHANS   (64)
 
+#ifndef XUA_DEBUG_STATS
+#define XUA_DEBUG_STATS     (0)
+#endif
+#if XUA_DEBUG_STATS
+#include <stdio.h>
+#endif
+
 typedef struct
 {
     const xua_config_t *cfg;
@@ -46,6 +53,15 @@ typedef struct
     unsigned dac_res;
     bool     streaming;         /* At least one USB stream active */
     bool     dfu;               /* Audio permanently stopped for DFU */
+
+    uint32_t slips;             /* Frames where the bus timing slipped (we were late) */
+#if XUA_DEBUG_STATS
+    int32_t  dbg_prev[2];       /* Last two samples of channel 0 sent to the DAC */
+    uint32_t dbg_jumps;         /* Discontinuities in channel 0 */
+    uint32_t dbg_frames;
+    int32_t  dbg_max;
+    int32_t  dbg_first[8];      /* First frames of each run, for inspection */
+#endif
 
     int32_t from_usb[MAX_CHANS];
     int32_t to_usb[2][MAX_CHANS];   /* ADC data is double buffered (port latency) */
@@ -88,6 +104,15 @@ static void user_bm_init(const hub_t *h)
 /* Apply an event from the USB side. Returns true if audio must restart. */
 static bool handle_event(hub_t *h, const xua_audio_event_t *evt)
 {
+#if XUA_DEBUG_STATS
+    printf("xua_audiohub: %lu I2S timing slips at %lu Hz, ch0 jumps %lu in %lu frames, peak %08lx, first %08lx %08lx %08lx %08lx\n",
+           h->slips, h->rate, h->dbg_jumps, h->dbg_frames, h->dbg_max,
+           h->dbg_first[0], h->dbg_first[1], h->dbg_first[2], h->dbg_first[3]);
+    h->dbg_jumps = 0;
+    h->dbg_frames = 0;
+    h->dbg_max = 0;
+#endif
+    h->slips = 0;
     switch (evt->type)
     {
         case XUA_AUDIO_EVT_SAMPLE_RATE:
@@ -236,11 +261,29 @@ static inline uint32_t lrclk_word(const hub_t *h, unsigned slot)
     return (slot == 0) ? 0x80000000 : 0x7fffffff;       /* I2S: one bit delayed LR */
 }
 
-/* Align data and frame clock ports to a common start time */
+/* Discard anything queued in the frame clock and data ports */
+static void ports_clear(const hub_t *h)
+{
+    const xua_i2s_resources_t *r = h->res;
+    port_clear_buffer(r->p_lrclk);
+    for (unsigned i = 0; i < h->n_dac_lines; i++)
+    {
+        port_clear_buffer(r->p_dac[i]);
+    }
+    for (unsigned i = 0; i < h->n_adc_lines; i++)
+    {
+        port_clear_buffer(r->p_adc[i]);
+    }
+}
+
+/* Align data and frame clock ports to a common start time. Every port's
+ * next word starts on the same bit clock edge, so frames are aligned no
+ * matter what state the ports were left in. */
 static void ports_sync_master(const hub_t *h)
 {
     const xua_i2s_resources_t *r = h->res;
 
+    ports_clear(h);
     port_out(r->p_lrclk, 0);
     const uint32_t t0 = port_timestamp(r->p_lrclk) + 100;
 
@@ -259,6 +302,7 @@ static void ports_sync_slave(const hub_t *h)
 {
     const xua_i2s_resources_t *r = h->res;
 
+    ports_clear(h);
     /* Find a frame boundary: LRCLK 0 (I2S left) or rising edge (TDM) */
     (void)port_in_when_pinseq(r->p_lrclk, PORT_UNBUFFERED, 0);
     (void)port_in_when_pinseq(r->p_lrclk, PORT_UNBUFFERED, 1);
@@ -325,7 +369,7 @@ static void run_i2s(hub_t *h)
         xua_audio_event_done(h->c);
     }
 
-    for (;;)    /* Re-sync loop (slave mode only re-enters after a sync error) */
+    for (;;)    /* Re-align after any event or timing slip (and slave sync errors) */
     {
         if (master)
         {
@@ -337,6 +381,8 @@ static void run_i2s(hub_t *h)
         }
 
         bool in_sync = true;
+        bool first_frame = true;
+        uint16_t last_ts = 0;
         while (in_sync)
         {
             for (unsigned slot = 0; slot < slots; slot++)
@@ -352,6 +398,20 @@ static void run_i2s(hub_t *h)
                 if (master)
                 {
                     port_out(r->p_lrclk, lrclk_word(h, slot));
+                    if (slot == 0)
+                    {
+                        /* One frame of bit clocks between frame starts, or we were late */
+                        const uint16_t ts = (uint16_t)port_timestamp(r->p_lrclk);
+                        if (!first_frame && (uint16_t)(ts - last_ts) != (uint16_t)(32 * slots))
+                        {
+                            /* We were late and the ports underran: each port restarts on
+                             * its own clock edge, misaligning the frame. Re-align now. */
+                            h->slips++;
+                            in_sync = false;
+                        }
+                        last_ts = ts;
+                        first_frame = false;
+                    }
                 }
                 else
                 {
@@ -380,12 +440,28 @@ static void run_i2s(hub_t *h)
                     return;
                 }
                 xua_audio_event_done(h->c);
+                in_sync = false;    /* Handling the event made us late: re-align the bus */
                 continue;
             }
             if (ubm)
             {
                 ubm((unsigned *)h->from_usb, (unsigned *)h->to_usb[cur]);
             }
+#if XUA_DEBUG_STATS
+            {
+                /* Second difference of a sine tone is small; a jump means corrupt data */
+                const int64_t d2 = (int64_t)h->from_usb[0] - 2 * (int64_t)h->dbg_prev[0] + h->dbg_prev[1];
+                if (h->from_usb[0] != 0 && h->dbg_prev[1] != 0 && (d2 > 50000000 || d2 < -50000000))
+                {
+                    h->dbg_jumps++;
+                }
+                if (h->dbg_frames < 4) h->dbg_first[h->dbg_frames] = h->from_usb[0];
+                if (h->from_usb[0] > h->dbg_max) h->dbg_max = h->from_usb[0];
+                h->dbg_frames++;
+                h->dbg_prev[1] = h->dbg_prev[0];
+                h->dbg_prev[0] = h->from_usb[0];
+            }
+#endif
             xua_audio_send(h->c, h->to_usb[cur], h->n_to_usb);
             cur = !cur;
         }

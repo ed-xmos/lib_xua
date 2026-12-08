@@ -33,7 +33,9 @@ configuration struct and call the C tasks directly.
   commands travel as messages. By default each half has its own thread. With
   `usb.single_thread_buffer` (or `-DXUA_BUFFER_SINGLE_THREAD=1`) both run in
   one thread ("lite" mode), saving a thread for low channel count / low rate
-  designs.
+  designs. On the XK-EVK-XU316 (2 in / 2 out) lite mode is clean up to
+  96 kHz; at 176.4/192 kHz it misses I2S deadlines (the audio hub detects
+  this and re-aligns the bus, so audio glitches but recovers).
 
   There are no interrupts, no shared-flag polling and no `#if`s in the data
   path: everything that varies is in `xua_config_t`.
@@ -124,12 +126,27 @@ the channels between them) because multi-tile `par` must be written in XC.
 Applications wanting a different topology define `EXCLUDE_USB_AUDIO_MAIN`
 and call the C tasks themselves.
 
+## I2S robustness
+
+The audio hub checks the frame clock port timestamp every frame. If it was
+late (e.g. while handling a control event) the buffered ports will have
+underrun and restarted on different bit clock edges, misaligning data and
+frame clock. It therefore clears and re-aligns all ports with timed outputs
+after any event and on any detected slip. Build with `-DXUA_DEBUG_STATS=1`
+to print slip and FIFO under/overflow counts over xSCOPE at each stream
+event.
+
 ## Tests
 
 `tests/host_unit_tests` – plain C, built with the host compiler under
 ASan/UBSan (`make -C tests/host_unit_tests`): FIFO (including a two-thread
 SPSC soak), stream framing, feedback (MCLK and frame timing, jitter,
 rejection), volume maths, descriptors.
+
+`tests/hw_smoke/run_smoke.sh [card] [chans] [--loopback]` – plays and records
+on real hardware at every rate and format, checks the volume controls and the
+host's view of the feedback, and with an analog loopback measures THD+N
+(XK-EVK-XU316: about -71 dB at every rate).
 
 ## Not (yet) carried over
 
